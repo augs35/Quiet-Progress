@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Quiet Progress</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">QP</div>
+        <div>
+          <strong>Quiet Progress</strong>
+          <small>Daily tracker</small>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav active" type="button" data-view="habits">
+          <span class="nav-icon">✓</span>
+          <span>Habits</span>
+        </button>
+        <button class="nav" type="button" data-view="tasks">
+          <span class="nav-icon">☷</span>
+          <span>Tasks</span>
+        </button>
+        <button class="nav" type="button" data-view="budget">
+          <span class="nav-icon">₱</span>
+          <span>Budget</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="status-dot"></span>
+        <span>Saved locally</span>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">PLAYER HUB <span class="eyebrow-line"></span> PERSONAL DASHBOARD</p>
+          <h1 id="pageTitle">Habit Tracker</h1>
+        </div>
+        <div class="topbar-actions">
+          <div class="system-status"><span class="status-dot"></span> SYSTEM ONLINE</div>
+          <div class="data-account-actions">
+            <button type="button" class="secondary-btn backup-open-btn" onclick="openBackupModal()">Backups</button>
+            {% if auth_enabled %}
+            <form action="/logout" method="post" class="logout-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="text-btn">Sign out</button></form>
+            {% endif %}
+          </div>
+          <div class="month-controls">
+            <button type="button" class="icon-btn" aria-label="Previous month" onclick="shiftMonth(-1)">‹</button>
+            <input id="monthPicker" type="month" aria-label="Select month">
+            <button type="button" class="icon-btn" aria-label="Next month" onclick="shiftMonth(1)">›</button>
+          </div>
+        </div>
+      </header>
+
+      <section id="habitView">
+        <div class="welcome-row">
+          <div>
+            <p class="section-kicker">DAILY QUESTS</p>
+            <h2 id="monthTitle">Habit Tracker</h2>
+            <p>Small steps. Serious momentum.</p>
+          </div>
+          <div class="habit-toolbar-actions">
+            <button type="button" class="secondary-btn" onclick="enableHabitNotifications()">Enable reminders</button>
+            <button type="button" class="primary-btn" onclick="openHabitForm()">+ Add habit</button>
+          </div>
+        </div>
+
+        <div class="hero-banner">
+          <div class="hero-copy">
+            <span class="hero-label"><span class="hero-label-dot"></span> YOUR NEXT LEVEL STARTS HERE</span>
+            <h2>Show up. <span>Stack wins.</span></h2>
+            <p>Every check-in is progress. Keep your streak alive and make today count.</p>
+          </div>
+          <div class="hero-emblem" aria-hidden="true">
+            <span class="emblem-orbit orbit-one"></span>
+            <span class="emblem-orbit orbit-two"></span>
+            <span class="emblem-core">LVL<br><b>UP</b></span>
+          </div>
+          <span class="hero-corner">QP // 001</span>
+        </div>
+
+        <div id="habitLoading" class="habit-loading hidden" role="status">Syncing your habit progress…</div>
+        <div id="habitReminderBanner" class="habit-reminder-banner hidden" role="status">
+          <div><span class="reminder-spark">✦</span><strong>Today’s habit reminders</strong><div id="habitReminderList"></div></div>
+          <small>Reminders are shown while Quiet Progress is open. Browser notifications require permission.</small>
+        </div>
+
+        <div class="stats-grid habit-today-stats">
+          <article class="stat-card">
+            <span>Active habits</span>
+            <strong id="habitCount">0</strong>
+          </article>
+          <article class="stat-card accent-teal">
+            <span>Completed today</span>
+            <strong id="doneCount">0</strong>
+          </article>
+          <article class="stat-card accent-pink">
+            <span>Remaining today</span>
+            <strong id="remainingToday">0</strong>
+          </article>
+          <article class="stat-card accent-yellow">
+            <span>Today’s progress</span>
+            <strong id="progressPct">0%</strong>
+          </article>
+          <article class="stat-card accent-pink">
+            <span>Best day this month</span>
+            <strong id="bestDay">—</strong>
+          </article>
+        </div>
+
+        <div class="progress-track" aria-label="Today's habit progress">
+          <div id="progressBar" class="progress-bar"></div>
+        </div>
+        <div id="dailyProgressText" class="daily-progress-text">No fixed sessions scheduled today</div>
+
+        <div class="stats-grid habit-insights-stats">
+          <article class="stat-card accent-teal"><span>Weekly completion</span><strong id="weeklyRate">0%</strong></article>
+          <article class="stat-card accent-yellow"><span>Monthly completion</span><strong id="monthlyRate">0%</strong></article>
+          <article class="stat-card accent-blue"><span>Overall completion</span><strong id="overallRate">0%</strong></article>
+          <article class="stat-card accent-purple"><span>Combined streak count</span><strong id="currentStreakTotal">0</strong><small>Schedule periods across habits</small></article>
+          <article class="stat-card accent-pink"><span>Longest individual streak</span><strong id="longestStreak">0</strong><small id="longestStreakHabit">No streaks yet</small></article>
+          <article class="stat-card"><span>Best this month</span><strong id="bestHabit">—</strong></article>
+          <article class="stat-card accent-blue"><span>Most consistent</span><strong id="consistentHabit">—</strong></article>
+        </div>
+
+        <div class="habit-summary-grid">
+          <article class="card weekly-summary-card">
+            <div class="card-header"><div><h3>This week</h3><span id="weeklySummaryText" class="panel-caption">0 scheduled sessions</span></div><strong id="weeklyRateBadge" class="habit-rate-badge">0%</strong></div>
+            <div class="category-track"><span id="weeklyProgressBar"></span></div>
+            <div id="weeklyHabitChart" class="weekly-habit-chart"></div>
+          </article>
+          <article class="card monthly-summary-card">
+            <div class="card-header"><div><h3>Month at a glance</h3><span id="monthlySummaryText" class="panel-caption">No sessions recorded yet</span></div><span class="summary-orbit">◈</span></div>
+            <div class="monthly-summary-metrics">
+              <div><strong id="monthlyScheduled">0</strong><span>Scheduled</span></div>
+              <div><strong id="monthlyCompleted">0</strong><span>Completed</span></div>
+              <div><strong id="monthlyMissed">0</strong><span>Missed</span></div>
+            </div>
+            <p class="monthly-best">Best-performing habit <b id="monthlyBestHabit">—</b></p>
+          </article>
+        </div>
+
+        <article class="card habit-management-card">
+          <div class="card-header habit-manager-header">
+            <div><h3>Habit loadout</h3><span class="panel-caption">Tune your schedule, streak goals, and personal reminders.</span></div>
+            <button id="archivedHabitToggle" type="button" class="secondary-btn compact-btn" onclick="showArchivedHabits=!showArchivedHabits;renderArchivedHabits()">Archived habits (0)</button>
+          </div>
+          <div id="habitManagementList" class="habit-management-list"></div>
+          <div id="archivedHabitList" class="archived-habit-list hidden"></div>
+        </article>
+
+        <div class="panel-grid">
+          <article class="card habit-card">
+            <div class="card-header">
+              <div><h3>Monthly habit calendar</h3><span class="panel-caption">Only scheduled sessions count toward completion.</span></div>
+            </div>
+            <div class="table-scroll">
+              <table class="habit-table">
+                <thead id="habitHead"></thead>
+                <tbody id="habitBody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card chart-card">
+            <div class="card-header">
+              <div><h3>Daily completion trend</h3><span class="panel-caption">Scheduled completion rate by day</span></div>
+            </div>
+            <canvas id="habitChart" aria-label="Daily habit activity chart"></canvas>
+          </article>
+        </div>
+
+        <div class="habit-analytics-grid">
+          <article class="card habit-analytics-card"><div class="card-header"><div><h3>Monthly completion trend</h3><span class="panel-caption">Rolling six-month scheduled completion rate</span></div></div><canvas id="monthlyHabitChart" aria-label="Monthly habit completion rate trend"></canvas></article>
+          <article class="card habit-analytics-card"><div class="card-header"><div><h3>Category consistency</h3><span class="panel-caption">Monthly completion rate by category</span></div></div><div id="categoryHabitRates" class="category-habit-rates"></div></article>
+          <article class="card habit-analytics-card"><div class="card-header"><div><h3>Habit activity heatmap</h3><span class="panel-caption">Brighter days had more scheduled sessions completed</span></div></div><div id="habitHeatmap" class="habit-heatmap"></div><div class="heatmap-legend"><span>Less</span><i class="heat-0"></i><i class="heat-1"></i><i class="heat-2"></i><i class="heat-3"></i><i class="heat-4"></i><span>More</span></div></article>
+          <article class="card habit-analytics-card habit-comparison-card"><div class="card-header"><div><h3>Habit-by-habit</h3><span class="panel-caption">Current streak compared with each habit’s best</span></div></div><div id="habitComparison" class="habit-comparison-list"></div></article>
+        </div>
+      </section>
+
+      <section id="taskView" class="hidden">
+        <div class="welcome-row">
+          <div>
+            <p class="section-kicker">MISSION CONTROL</p>
+            <h2>Task Tracker</h2>
+            <p>Lock in your next objective.</p>
+          </div>
+          <div class="welcome-actions">
+            <button type="button" class="secondary-btn" onclick="toggleArchivedTasks()">Archived</button>
+            <button type="button" class="primary-btn" onclick="openTaskForm()">+ Add task</button>
+          </div>
+        </div>
+
+        <div class="hero-banner task-banner">
+          <div class="hero-copy">
+            <span class="hero-label"><span class="hero-label-dot"></span> OBJECTIVES INCOMING</span>
+            <h2>Make your <span>next move.</span></h2>
+            <p>Pick a target, make progress, and claim the completion screen.</p>
+          </div>
+          <div class="hero-emblem task-emblem" aria-hidden="true">
+            <span class="emblem-orbit orbit-one"></span>
+            <span class="emblem-orbit orbit-two"></span>
+            <span class="emblem-core">GO<br><b>!</b></span>
+          </div>
+          <span class="hero-corner">QP // 002</span>
+        </div>
+
+        <div class="stats-grid task-stats">
+          <article class="stat-card">
+            <span>Active objectives</span>
+            <strong id="taskTotal">0</strong>
+          </article>
+          <article class="stat-card accent-teal">
+            <span>Completed</span>
+            <strong id="taskDone">0</strong>
+          </article>
+          <article class="stat-card accent-yellow">
+            <span>In progress</span>
+            <strong id="taskDoing">0</strong>
+          </article>
+          <article class="stat-card">
+            <span>Not started</span>
+            <strong id="taskNotStarted">0</strong>
+          </article>
+          <article class="stat-card">
+            <span>Pending</span>
+            <strong id="taskPending">0</strong>
+          </article>
+          <article class="stat-card accent-blue">
+            <span>Due today</span>
+            <strong id="taskDueToday">0</strong>
+          </article>
+          <article class="stat-card accent-blue">
+            <span>Overdue</span>
+            <strong id="taskOverdue">0</strong>
+          </article>
+          <article class="stat-card accent-pink">
+            <span>Urgent</span>
+            <strong id="taskUrgent">0</strong>
+          </article>
+          <article class="stat-card accent-yellow">
+            <span>High priority</span>
+            <strong id="taskHighPriority">0</strong>
+          </article>
+          <article class="stat-card accent-pink">
+            <span>Completion</span>
+            <strong id="taskPct">0%</strong>
+          </article>
+        </div>
+
+        <div id="taskProgressTrack" class="progress-track" role="progressbar" aria-label="Task completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="taskBar" class="progress-bar"></div>
+        </div>
+        <p id="taskProgressCaption" class="task-progress-caption"></p>
+
+        <div class="task-insight-grid">
+          <article class="card task-insight-card"><div class="card-header"><h3>Today's priorities</h3><span id="taskTodayCount" class="task-count-badge">0</span></div><div id="taskTodayList" class="task-insight-list"></div></article>
+          <article class="card task-insight-card"><div class="card-header"><h3>Upcoming deadlines</h3><span id="taskUpcomingCount" class="task-count-badge">0</span></div><div id="taskUpcomingList" class="task-insight-list"></div></article>
+          <article class="card task-insight-card"><div class="card-header"><h3>Overdue objectives</h3><span id="taskOverdueCount" class="task-count-badge warning">0</span></div><div id="taskOverdueList" class="task-insight-list"></div></article>
+          <article class="card task-insight-card"><div class="card-header"><h3>Recently completed</h3><span id="taskRecentCount" class="task-count-badge">0</span></div><div id="taskRecentList" class="task-insight-list"></div></article>
+        </div>
+
+        <article class="card task-card">
+          <div class="card-header task-toolbar">
+            <div><h3>Mission board</h3><span class="panel-caption">Search, filter, and organize your objectives</span></div>
+            <div class="task-view-switch" role="group" aria-label="Task view">
+              <button type="button" class="active" data-task-view="list" onclick="setTaskView('list')">List</button>
+              <button type="button" data-task-view="kanban" onclick="setTaskView('kanban')">Kanban</button>
+              <button type="button" data-task-view="calendar" onclick="setTaskView('calendar')">Calendar</button>
+            </div>
+          </div>
+          <div class="task-filter-grid">
+            <label class="task-search">Search<input id="taskSearch" type="search" placeholder="Title, details, notes, tags..." aria-label="Search tasks"></label>
+            <label>Status<select id="taskStatusFilter" aria-label="Filter by status"><option value="All">All statuses</option><option>Not Started</option><option>In Progress</option><option>Completed</option><option>On Hold</option><option>Cancelled</option></select></label>
+            <label>Priority<select id="taskPriorityFilter" aria-label="Filter by priority"><option value="All">All priorities</option><option>Urgent</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+            <label>Category<select id="taskCategoryFilter" aria-label="Filter by category"><option value="All">All categories</option></select></label>
+            <label>Deadline<select id="taskDueFilter" aria-label="Filter by due date"><option value="All">Any date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due this week</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option><option value="none">No due date</option></select></label>
+            <label>Sort by<select id="taskSort"><option value="due">Due date</option><option value="priority">Priority</option><option value="created">Created</option><option value="updated">Last updated</option><option value="title">Alphabetical</option><option value="status">Status</option></select></label>
+            <button type="button" class="text-btn task-clear-filters" onclick="clearTaskFilters()">Clear filters</button>
+          </div>
+          <div id="taskSummary" class="summary-row"></div>
+          <div id="taskList" class="task-list"></div>
+          <div id="taskKanban" class="task-kanban hidden"></div>
+          <div id="taskCalendarView" class="task-calendar hidden">
+            <div class="task-calendar-toolbar"><button type="button" class="secondary-btn" onclick="shiftTaskCalendar(-1)" aria-label="Previous task calendar month">‹</button><strong id="taskCalendarTitle"></strong><button type="button" class="secondary-btn" onclick="shiftTaskCalendar(1)" aria-label="Next task calendar month">›</button></div>
+            <div class="task-calendar-weekdays"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+            <div id="taskCalendarGrid" class="task-calendar-grid"></div>
+          </div>
+          <div id="archivedTasksPanel" class="archived-tasks-panel hidden"><h3>Archived objectives</h3><div id="archivedTaskList"></div></div>
+        </article>
+
+        <section class="task-analytics-section">
+          <div class="task-section-heading"><div><p class="section-kicker">AFTER ACTION REPORT</p><h3>Productivity analytics</h3></div><span id="taskAnalyticsSummary" class="panel-caption"></span></div>
+          <div class="task-report-stats"><div><span>Due this week</span><strong id="taskDueWeekStat">0</strong></div><div><span>Completed this week</span><strong id="taskCompletedWeekStat">0</strong></div><div><span>Completed this month</span><strong id="taskCompletedMonthStat">0</strong></div><div><span>Average completion</span><strong id="taskAverageTimeStat">—</strong></div></div>
+          <div class="task-analytics-grid">
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Completed vs. open</h3><span class="panel-caption">Cancelled tasks are excluded from completion rate</span></div></div><canvas id="taskStatusChart" aria-label="Task status distribution"></canvas></article>
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Daily output</h3><span class="panel-caption">Completed objectives over the last 14 days</span></div></div><canvas id="taskDailyChart" aria-label="Daily task completion"></canvas></article>
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Weekly output</h3><span class="panel-caption">Completed objectives over the last eight weeks</span></div></div><canvas id="taskWeeklyChart" aria-label="Weekly task completion"></canvas></article>
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Monthly output</h3><span class="panel-caption">Completed objectives over the last six months</span></div></div><canvas id="taskMonthlyChart" aria-label="Monthly task completion"></canvas></article>
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Overdue trend</h3><span class="panel-caption">Open tasks grouped by their due week</span></div></div><canvas id="taskOverdueTrendChart" aria-label="Overdue task trend"></canvas></article>
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Category performance</h3><span class="panel-caption">Completed versus total active objectives</span></div></div><div id="taskCategoryAnalytics" class="task-breakdown-list"></div></article>
+            <article class="card task-analytics-card"><div class="card-header"><div><h3>Priority distribution</h3><span class="panel-caption">Active tasks by priority</span></div></div><div id="taskPriorityAnalytics" class="task-breakdown-list"></div></article>
+          </div>
+        </section>
+      </section>
+
+      <section id="budgetView" class="hidden">
+        <div class="welcome-row">
+          <div>
+            <p class="section-kicker">FINANCE CONTROL</p>
+            <h2>Budget Tracker</h2>
+            <p>Know what’s coming in and where it’s going.</p>
+          </div>
+          <button type="button" class="primary-btn" onclick="openTransactionForm()">+ Add transaction</button>
+        </div>
+
+        <div class="hero-banner budget-banner">
+          <div class="hero-copy">
+            <span class="hero-label"><span class="hero-label-dot"></span> MONTHLY MONEY REPORT</span>
+            <h2>Make every <span>peso count.</span></h2>
+            <p>Track income and spending, spot your biggest categories, and stay in control of your month.</p>
+          </div>
+          <div class="hero-emblem budget-emblem" aria-hidden="true">
+            <span class="emblem-orbit orbit-one"></span>
+            <span class="emblem-orbit orbit-two"></span>
+            <span class="emblem-core">₱<br><b>+</b></span>
+          </div>
+          <span class="hero-corner">QP // 003</span>
+        </div>
+
+        <nav class="finance-tabs" aria-label="Finance sections">
+          <button class="finance-tab active" type="button" data-finance-view="overview">Overview</button>
+          <button class="finance-tab" type="button" data-finance-view="transactions">Transactions</button>
+          <button class="finance-tab" type="button" data-finance-view="planning">Budgets</button>
+          <button class="finance-tab" type="button" data-finance-view="savings">Savings</button>
+          <button class="finance-tab" type="button" data-finance-view="wallets">Wallets</button>
+          <button class="finance-tab" type="button" data-finance-view="recurring">Recurring</button>
+          <button class="finance-tab" type="button" data-finance-view="reports">Reports</button>
+          <button class="finance-tab" type="button" data-finance-view="calendar">Calendar</button>
+          <button class="finance-tab" type="button" data-finance-view="notifications">Alerts <span id="unreadBadge" class="tab-badge hidden">0</span></button>
+        </nav>
+
+        <section id="financeOverview" class="finance-panel">
+          <div class="stats-grid budget-stats finance-stat-grid">
+            <article class="stat-card accent-teal"><span>Total income</span><strong id="budgetIncome">₱0.00</strong><small id="incomeComparison" class="stat-note">Selected month</small></article>
+            <article class="stat-card accent-pink"><span>Total expenses</span><strong id="budgetExpenses">₱0.00</strong><small id="expenseComparison" class="stat-note">Selected month</small></article>
+            <article class="stat-card accent-yellow"><span>Net balance</span><strong id="budgetBalance">₱0.00</strong><small class="stat-note">Income minus expenses</small></article>
+            <article class="stat-card accent-purple"><span>Total savings</span><strong id="budgetSavings">₱0.00</strong><small id="savingsProgress" class="stat-note">Across all goals</small></article>
+            <article class="stat-card"><span>Remaining budget</span><strong id="budgetRemaining">Not set</strong><small id="budgetUtilization" class="stat-note">Set a monthly budget</small></article>
+          </div>
+          <div class="finance-chart-grid">
+            <article class="card finance-chart-card"><div class="card-header"><h3>Income vs expenses</h3><span class="panel-caption" id="comparisonCaption">This month vs last</span></div><canvas id="incomeExpenseChart" aria-label="Income and expense comparison"></canvas></article>
+            <article class="card finance-chart-card"><div class="card-header"><h3>Spending by category</h3><span class="panel-caption">Selected month</span></div><canvas id="categoryChart" aria-label="Expense categories"></canvas></article>
+            <article class="card finance-chart-card finance-wide-chart"><div class="card-header"><h3>Cash flow history</h3><span class="panel-caption">Last 6 months</span></div><canvas id="cashFlowChart" aria-label="Six month cash flow history"></canvas></article>
+          </div>
+          <div class="overview-lower-grid">
+            <article class="card forecast-card"><div class="card-header"><h3>Month-end forecast</h3><span class="estimate-tag">ESTIMATE</span></div><div id="forecastContent" class="forecast-content"><p class="budget-empty">Forecasting current-month activity…</p></div></article>
+            <article class="card recent-card"><div class="card-header"><h3>Recent transactions</h3><button type="button" class="text-btn" onclick="showFinancePanel('transactions')">View all</button></div><div id="financeRecentTransactions" class="transaction-list"></div></article>
+          </div>
+        </section>
+
+        <section id="financeTransactionsPanel" class="finance-panel hidden">
+          <article class="card finance-list-card">
+            <div class="card-header"><div><h3>Transaction history</h3><span id="transactionCountLabel" class="panel-caption"></span></div><button type="button" class="primary-btn compact-btn" onclick="openTransactionForm()">+ Add transaction</button></div>
+            <div class="finance-filters">
+              <input id="transactionSearch" type="search" placeholder="Search descriptions, notes, categories…" oninput="filterFinanceTransactions()">
+              <select id="transactionTypeFilter" aria-label="Filter by transaction type" onchange="filterFinanceTransactions()"><option value="">All types</option><option value="income">Income</option><option value="expense">Expenses</option></select>
+              <select id="transactionCategoryFilter" aria-label="Filter by category" onchange="filterFinanceTransactions()"><option value="">All categories</option></select>
+              <select id="transactionSort" aria-label="Sort transactions" onchange="filterFinanceTransactions()"><option value="date_desc">Newest first</option><option value="date_asc">Oldest first</option><option value="amount_desc">Highest amount</option><option value="amount_asc">Lowest amount</option></select>
+            </div>
+            <div id="financeTransactionList" class="finance-transaction-list"></div>
+          </article>
+        </section>
+
+        <section id="financePlanningPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">PLAN WITH INTENTION</p><h2>Monthly budgets</h2><p>Set a monthly limit and give each category a clear target.</p></div></div>
+          <div class="planning-grid">
+            <article class="card planning-card"><div class="card-header"><h3>Overall monthly limit</h3></div><form id="monthlyBudgetForm" class="inline-finance-form"><label>Budget amount (PHP)<input id="monthlyBudgetAmount" type="number" min="0" step="0.01" required></label><button class="primary-btn" type="submit">Save monthly limit</button></form><div id="monthlyBudgetSummary" class="budget-utilization"></div></article>
+            <article class="card planning-card"><div class="card-header"><h3>Set a category limit</h3></div><form id="categoryBudgetForm" class="inline-finance-form"><label>Category<input id="categoryBudgetName" type="text" list="financeCategoryOptions" maxlength="60" required placeholder="e.g. Food and Groceries"></label><label>Monthly amount (PHP)<input id="categoryBudgetAmount" type="number" min="0" step="0.01" required></label><button class="primary-btn" type="submit">Add category budget</button></form></article>
+          </div>
+          <article class="card category-budget-card"><div class="card-header"><h3>Category budgets</h3><span id="categoryBudgetPeriod" class="panel-caption"></span></div><div id="categoryBudgetList" class="category-budget-list"></div></article>
+        </section>
+
+        <section id="financeSavingsPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">SAVE FOR WHAT MATTERS</p><h2>Savings goals</h2><p>Contributions are tracked separately and do not inflate income.</p></div><button type="button" class="primary-btn" onclick="openGoalForm()">+ New goal</button></div>
+          <div class="stats-grid savings-stats"><article class="stat-card accent-teal"><span>Saved across goals</span><strong id="savingsTotal">₱0.00</strong></article><article class="stat-card accent-yellow"><span>Active goals</span><strong id="activeGoalCount">0</strong></article><article class="stat-card accent-pink"><span>Goals completed</span><strong id="completedGoalCount">0</strong></article></div>
+          <div id="savingsGoalList" class="goal-grid"></div>
+          <article id="savingsHistory" class="card savings-history-card hidden"><div class="card-header"><h3 id="savingsHistoryTitle">Goal history</h3><button type="button" class="text-btn" onclick="closeSavingsHistory()">Close</button></div><div id="savingsHistoryList" class="compact-history"></div></article>
+        </section>
+
+        <section id="financeWalletsPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">YOUR MONEY, ORGANIZED</p><h2>Wallets & transfers</h2><p>Track account balances and move funds without counting transfers as income or expenses.</p></div><button type="button" class="primary-btn" onclick="openWalletForm()">+ Add wallet</button></div>
+          <div id="walletList" class="wallet-grid"></div>
+          <div class="planning-grid wallet-lower-grid">
+            <article class="card planning-card"><div class="card-header"><h3>Transfer between wallets</h3></div><form id="transferForm" class="inline-finance-form"><label>From<select id="transferFrom" required></select></label><label>To<select id="transferTo" required></select></label><label>Amount (PHP)<input id="transferAmount" type="number" min="0.01" step="0.01" required></label><label>Date<input id="transferDate" type="date" required></label><button class="primary-btn" type="submit">Transfer funds</button></form></article>
+            <article class="card planning-card"><div class="card-header"><h3>Transfer history</h3></div><div id="transferHistory" class="compact-history"></div></article>
+          </div>
+        </section>
+
+        <section id="financeRecurringPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">AUTOMATE THE ROUTINE</p><h2>Recurring transactions</h2><p>Scheduled items are generated once when due; future dates are shown on your calendar.</p></div><button type="button" class="primary-btn" onclick="openRecurringForm()">+ Add schedule</button></div>
+          <div id="recurringList" class="recurring-list"></div>
+        </section>
+
+        <section id="financeReportsPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">SEE THE BIG PICTURE</p><h2>Reports & analytics</h2><p>Choose a period to review actual transactions and export the results.</p></div></div>
+          <article class="card report-controls-card"><form id="reportForm" class="report-form"><label>Period<select id="reportPreset" onchange="setReportRange()"><option value="custom">Custom range</option><option value="daily">Today</option><option value="weekly">This week</option><option value="monthly" selected>Selected month</option><option value="yearly">Selected year</option></select></label><label>Start date<input id="reportStart" type="date" required></label><label>End date<input id="reportEnd" type="date" required></label><button type="submit" class="primary-btn">Run report</button><button type="button" class="secondary-btn" onclick="printReport()">Print</button><button type="button" class="secondary-btn" onclick="exportReport('transactions')">Export transactions CSV</button><button type="button" class="secondary-btn" onclick="exportReport('summary')">Export summary CSV</button></form></article>
+          <div id="reportSummary" class="stats-grid report-stats"></div>
+          <div class="finance-chart-grid report-chart-grid"><article class="card finance-chart-card"><div class="card-header"><h3>Period cash flow</h3></div><canvas id="reportFlowChart" aria-label="Cash flow for reporting period"></canvas></article><article class="card finance-chart-card"><div class="card-header"><h3>Expense categories</h3></div><canvas id="reportCategoryChart" aria-label="Report expense categories"></canvas></article></div>
+          <article class="card report-table-card"><div class="card-header"><h3>Monthly breakdown</h3></div><div id="reportMonthlyList" class="report-monthly-list"></div></article>
+        </section>
+
+        <section id="financeCalendarPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">EVERYTHING ON THE TIMELINE</p><h2>Financial calendar</h2><p>Income, spending, savings, transfers, and upcoming scheduled items.</p></div></div>
+          <article class="card calendar-card"><div class="calendar-toolbar"><button type="button" class="icon-btn" onclick="shiftMonth(-1)" aria-label="Previous month">‹</button><h3 id="calendarMonthTitle"></h3><button type="button" class="icon-btn" onclick="shiftMonth(1)" aria-label="Next month">›</button></div><div class="calendar-weekdays"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div><div id="financialCalendar" class="financial-calendar"></div></article>
+          <article class="card calendar-day-card"><div class="card-header"><h3 id="calendarSelectedTitle">Select a day</h3></div><div id="calendarDayEvents" class="compact-history"></div></article>
+        </section>
+
+        <section id="financeNotificationsPanel" class="finance-panel hidden">
+          <div class="finance-section-heading"><div><p class="section-kicker">STAY IN THE LOOP</p><h2>Notifications</h2><p>Budget thresholds, savings milestones, and recurring payment reminders.</p></div><button type="button" class="secondary-btn" onclick="markAllNotificationsRead()">Mark all read</button></div>
+          <div id="notificationList" class="notification-list"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <div id="habitModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="habitModalTitle">
+    <div class="modal-backdrop" onclick="closeHabitForm()"></div>
+    <form class="modal-card habit-modal" onsubmit="saveHabit(event)">
+      <div class="card-header"><h3 id="habitModalTitle">Create a habit</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeHabitForm()">×</button></div>
+      <label>Habit name<input id="habitName" type="text" maxlength="80" required placeholder="e.g. Read for 20 minutes"></label>
+      <label>Description or personal note<textarea id="habitDescription" rows="2" maxlength="500" placeholder="Why does this habit matter to you?"></textarea></label>
+      <div class="form-grid">
+        <label>Category<select id="habitCategory"><option>Health</option><option>Fitness</option><option>Productivity</option><option>Learning</option><option>Personal</option><option>Lifestyle</option><option>Mental Wellness</option><option>Other</option></select></label>
+        <div class="form-grid habit-appearance-fields">
+          <label>Icon<input id="habitIcon" type="text" maxlength="12" value="✦" aria-label="Habit icon or emoji"></label>
+          <label>Color<input id="habitColor" type="color" value="#35f0d0" aria-label="Habit color"></label>
+        </div>
+      </div>
+      <label>Schedule<select id="habitScheduleType" onchange="updateScheduleControls()"><option value="daily">Every day</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
+      <fieldset id="weeklyScheduleControls" class="schedule-controls hidden"><legend>Specific weekdays (leave empty for a flexible weekly goal)</legend><div class="weekday-picker"><label><input class="habit-weekday" type="checkbox" value="0" onchange="updateScheduleControls()">Mon</label><label><input class="habit-weekday" type="checkbox" value="1" onchange="updateScheduleControls()">Tue</label><label><input class="habit-weekday" type="checkbox" value="2" onchange="updateScheduleControls()">Wed</label><label><input class="habit-weekday" type="checkbox" value="3" onchange="updateScheduleControls()">Thu</label><label><input class="habit-weekday" type="checkbox" value="4" onchange="updateScheduleControls()">Fri</label><label><input class="habit-weekday" type="checkbox" value="5" onchange="updateScheduleControls()">Sat</label><label><input class="habit-weekday" type="checkbox" value="6" onchange="updateScheduleControls()">Sun</label></div></fieldset>
+      <fieldset id="monthlyScheduleControls" class="schedule-controls hidden"><legend>Specific month days (comma-separated; leave empty for a flexible monthly goal)</legend><input id="habitMonthlyDays" type="text" inputmode="numeric" placeholder="e.g. 1, 15, 30" oninput="updateScheduleControls()"></fieldset>
+      <label id="habitFrequencyControl" class="habit-frequency-control hidden">Flexible target frequency<input id="habitScheduleFrequency" type="number" min="1" max="31" step="1" value="1"><small id="habitFrequencyHelp">Required sessions in each week or month.</small></label>
+      <fieldset class="schedule-controls reminder-settings"><legend>Optional reminder</legend><label class="inline-check"><input id="habitReminderEnabled" type="checkbox"> Enable this reminder while the app is open</label><div class="form-grid"><label>Reminder time<input id="habitReminderTime" type="time" value="09:00"></label><label>Reminder message<input id="habitReminderMessage" type="text" maxlength="120" placeholder="A little nudge for today"></label></div><div class="weekday-picker reminder-day-picker"><span>Reminder days</span><label><input class="habit-reminder-day" type="checkbox" value="0">Mon</label><label><input class="habit-reminder-day" type="checkbox" value="1">Tue</label><label><input class="habit-reminder-day" type="checkbox" value="2">Wed</label><label><input class="habit-reminder-day" type="checkbox" value="3">Thu</label><label><input class="habit-reminder-day" type="checkbox" value="4">Fri</label><label><input class="habit-reminder-day" type="checkbox" value="5">Sat</label><label><input class="habit-reminder-day" type="checkbox" value="6">Sun</label></div><small class="reminder-disclaimer">Leave reminder days empty to check every day. In-app reminders appear only while Quiet Progress is open; browser alerts require permission.</small></fieldset>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeHabitForm()">Cancel</button><button type="submit" class="primary-btn">Save habit</button></div>
+    </form>
+  </div>
+
+  <div id="habitHistoryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="habitHistoryTitle">
+    <div class="modal-backdrop" onclick="closeHabitHistory()"></div>
+    <div class="modal-card habit-history-modal">
+      <div class="card-header"><h3 id="habitHistoryTitle">Habit history</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeHabitHistory()">×</button></div>
+      <div id="habitHistorySummary" class="habit-history-summary"></div>
+      <div class="history-section"><h4>Selected month</h4><div class="history-calendar-key"><span>Completed</span><span>Missed</span><span>Pending</span><span>Flexible goal</span><span>Unscheduled</span></div><div id="habitHistoryCalendar" class="habit-history-calendar"></div></div>
+      <div class="history-section"><h4>Monthly record</h4><div id="habitHistoryMonths" class="habit-history-months"></div></div>
+      <div class="history-section"><h4>Recorded check-ins</h4><div id="habitHistoryRecords" class="habit-history-records"></div></div>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeHabitHistory()">Close</button></div>
+    </div>
+  </div>
+
+  <div id="milestoneModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="milestoneModalTitle">
+    <div class="modal-backdrop" onclick="closeMilestoneForm()"></div>
+    <form id="milestoneForm" class="modal-card finance-modal" onsubmit="saveMilestone(event)">
+      <div class="card-header"><h3 id="milestoneModalTitle">Set a milestone</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeMilestoneForm()">×</button></div>
+      <p class="modal-context">Add a personal target for <strong id="milestoneHabitName"></strong>.</p>
+      <label>Milestone<select id="milestoneType" onchange="updateMilestoneTarget()"><option value="completions">Total completed sessions</option><option value="streak">Longest streak</option><option value="monthly_rate">Monthly completion rate</option></select></label>
+      <label>Target<input id="milestoneTarget" type="number" min="1" max="100000" step="1" value="7" required></label>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeMilestoneForm()">Cancel</button><button type="submit" class="primary-btn">Save milestone</button></div>
+    </form>
+  </div>
+
+  <div id="taskModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+    <div class="modal-backdrop" onclick="closeTaskForm()"></div>
+    <form id="taskForm" class="modal-card task-modal" onsubmit="saveTask(event)">
+      <div class="card-header">
+        <div><h3 id="taskModalTitle">Add a task</h3><span id="taskModalSubtitle" class="panel-caption">Define the next objective.</span></div>
+        <button type="button" class="close-btn" aria-label="Close" onclick="closeTaskForm()">×</button>
+      </div>
+      <p id="taskDateMetadata" class="task-date-metadata"></p>
+      <label>Objective<input id="taskName" type="text" maxlength="160" required placeholder="What needs to be done?"></label>
+      <label>Description<textarea id="taskDescription" rows="2" maxlength="2000" placeholder="Add context or a clear definition of done"></textarea></label>
+      <div class="form-grid task-form-grid">
+        <label>Category<input id="taskCategory" type="text" list="taskCategoryOptions" maxlength="40" value="Personal" placeholder="Choose or create a category"><datalist id="taskCategoryOptions"></datalist></label>
+        <label>Priority<select id="taskPriority"><option>Low</option><option selected>Medium</option><option>High</option><option>Urgent</option></select></label>
+        <label>Status<select id="taskStatus"><option>Not Started</option><option>In Progress</option><option>Completed</option><option>On Hold</option><option>Cancelled</option></select></label>
+        <label>Start date<input id="taskStartDate" type="date"></label>
+        <label>Due date<input id="taskDate" type="date"></label>
+      </div>
+      <label>Tags<input id="taskTags" type="text" placeholder="Comma-separated, e.g. launch, focus"></label>
+      <label>Notes<textarea id="taskNotes" rows="3" maxlength="5000" placeholder="Extra notes for this objective"></textarea></label>
+
+      <section class="task-modal-section">
+        <div class="task-modal-section-title"><div><h4>Checklist</h4><p>Subtasks track progress without completing the parent task.</p></div><span id="taskSubtaskProgress" class="task-count-badge">0/0</span></div>
+        <div id="taskSubtaskEditor" class="task-subtask-editor"></div>
+      </section>
+
+      <section class="task-modal-section">
+        <div class="task-modal-section-title"><div><h4>Recurrence</h4><p>Completing an instance creates only its next scheduled task.</p></div></div>
+        <div class="form-grid task-form-grid">
+          <label>Repeat<select id="taskRecurrenceType"><option value="">Does not repeat</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="custom">Custom interval</option></select></label>
+          <label id="taskRecurrenceIntervalWrap">Every<input id="taskRecurrenceInterval" type="number" min="1" max="365" value="1"></label>
+          <label id="taskRecurrenceUnitWrap">Unit<select id="taskRecurrenceUnit"><option value="day">Days</option><option value="week">Weeks</option><option value="month">Months</option><option value="year">Years</option></select></label>
+          <label>Recurrence start<input id="taskRecurrenceStart" type="date"></label>
+          <label>Recurrence ends (optional)<input id="taskRecurrenceEnd" type="date"></label>
+          <label class="task-checkbox-label"><input id="taskRecurrenceActive" type="checkbox" checked> Recurrence active</label>
+        </div>
+        <div id="taskRecurrenceHistory" class="task-recurrence-history"><p class="task-empty-note">Save a recurring objective to build its instance history.</p></div>
+      </section>
+
+      <section class="task-modal-section">
+        <div class="task-modal-section-title"><div><h4>Reminder</h4><p>In-app alerts run while Quiet Progress is open. Browser alerts require permission.</p></div></div>
+        <div class="form-grid task-form-grid">
+          <label class="task-checkbox-label"><input id="taskReminderEnabled" type="checkbox"> Enable reminder</label>
+          <label>Reminder date<input id="taskReminderDate" type="date"></label>
+          <label>Reminder time<input id="taskReminderTime" type="time"></label>
+        </div>
+        <label>Reminder message<input id="taskReminderMessage" type="text" maxlength="240" placeholder="Optional reminder note"></label>
+        <button type="button" class="text-btn task-notification-permission" onclick="requestTaskNotificationPermission()">Enable browser notifications</button>
+      </section>
+
+      <section class="task-modal-section">
+        <div class="task-modal-section-title"><div><h4>Activity history</h4><p>Recent changes to this objective.</p></div></div>
+        <div id="taskActivityList" class="task-activity-list"><p class="task-meta">Save the task to start its history.</p></div>
+      </section>
+      <div class="modal-actions">
+        <button type="button" class="secondary-btn" onclick="closeTaskForm()">Cancel</button>
+        <button id="taskSaveButton" type="submit" class="primary-btn">Add task</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="backupModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle">
+    <div class="modal-backdrop" onclick="closeBackupModal()"></div>
+    <section class="modal-card backup-modal">
+      <div class="card-header"><div><h3 id="backupModalTitle">Data &amp; backups</h3><span class="panel-caption">Keep a copy of your complete Quiet Progress database.</span></div><button type="button" class="close-btn" aria-label="Close" onclick="closeBackupModal()">×</button></div>
+      <div class="backup-action-block"><div><strong>Download a backup</strong><p>Save a complete SQLite database file to this device. It includes habits, check-ins, tasks, budgets, wallets, and history.</p></div><a class="primary-btn backup-download-btn" href="/api/backup">Download database (.db)</a></div>
+      <form id="restoreDatabaseForm" class="backup-action-block backup-restore-form" onsubmit="restoreDatabase(event)">
+        <div><strong>Restore a backup</strong><p class="backup-warning">Restore replaces all current progress with the selected file. Download a fresh backup first if you may need the current data.</p></div>
+        <label>Database file<input id="restoreDatabaseFile" type="file" name="backup_file" accept=".db,.sqlite,.sqlite3" required></label>
+        <button id="restoreDatabaseButton" type="submit" class="danger-btn">Restore database</button>
+      </form>
+      <p id="backupRestoreStatus" class="task-meta" role="status"></p>
+    </section>
+  </div>
+
+  <div id="transactionModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="transactionModalTitle">
+    <div class="modal-backdrop" onclick="closeTransactionForm()"></div>
+    <form class="modal-card finance-modal" onsubmit="saveFinanceTransaction(event)">
+      <div class="card-header">
+        <h3 id="transactionModalTitle">Add transaction</h3>
+        <button type="button" class="close-btn" aria-label="Close" onclick="closeTransactionForm()">×</button>
+      </div>
+      <label>Type<select id="financeTransactionKind" onchange="updateTransactionCategories()"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+      <label>Description<input id="financeTransactionTitle" type="text" required maxlength="120" placeholder="e.g. Groceries or salary"></label>
+      <div class="form-grid">
+        <label>Category<input id="financeTransactionCategory" type="text" list="financeCategoryOptions" maxlength="60" value="Other Expenses" required></label>
+        <label>Amount (PHP)<input id="financeTransactionAmount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label>
+      </div>
+      <datalist id="financeCategoryOptions"></datalist>
+      <div class="form-grid">
+        <label>Payment method<select id="financeTransactionPayment"></select></label>
+        <label>Wallet<select id="financeTransactionWallet"></select></label>
+      </div>
+      <label>Date<input id="financeTransactionDate" type="date" required></label>
+      <label>Notes (optional)<textarea id="financeTransactionNotes" rows="3" maxlength="1000" placeholder="Add any useful details"></textarea></label>
+      <div class="modal-actions">
+        <button type="button" class="secondary-btn" onclick="closeTransactionForm()">Cancel</button>
+        <button id="transactionSubmit" type="submit" class="primary-btn">Save transaction</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="transactionDetailsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="transactionDetailsTitle">
+    <div class="modal-backdrop" onclick="closeTransactionDetails()"></div>
+    <div class="modal-card finance-modal">
+      <div class="card-header"><h3 id="transactionDetailsTitle">Transaction details</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeTransactionDetails()">×</button></div>
+      <div id="transactionDetailsContent" class="details-content"></div>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeTransactionDetails()">Close</button><button type="button" class="primary-btn" onclick="editDetailedTransaction()">Edit transaction</button></div>
+    </div>
+  </div>
+
+  <div id="goalModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
+    <div class="modal-backdrop" onclick="closeGoalForm()"></div>
+    <form class="modal-card finance-modal" onsubmit="saveGoal(event)">
+      <div class="card-header"><h3 id="goalModalTitle">New savings goal</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeGoalForm()">×</button></div>
+      <label>Goal name<input id="goalName" type="text" required maxlength="80" placeholder="e.g. Emergency fund"></label>
+      <div class="form-grid"><label>Target amount (PHP)<input id="goalTarget" type="number" min="0.01" step="0.01" required></label><label>Target date (optional)<input id="goalDate" type="date"></label></div>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeGoalForm()">Cancel</button><button type="submit" class="primary-btn">Save goal</button></div>
+    </form>
+  </div>
+
+  <div id="savingsEntryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="savingsEntryTitle">
+    <div class="modal-backdrop" onclick="closeSavingsEntryForm()"></div>
+    <form class="modal-card finance-modal" onsubmit="saveSavingsEntry(event)">
+      <div class="card-header"><h3 id="savingsEntryTitle">Record savings activity</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeSavingsEntryForm()">×</button></div>
+      <p id="savingsEntryGoal" class="modal-context"></p>
+      <label>Action<select id="savingsEntryKind"><option value="contribution">Add contribution</option><option value="withdrawal">Withdraw</option></select></label>
+      <div class="form-grid"><label>Amount (PHP)<input id="savingsEntryAmount" type="number" min="0.01" step="0.01" required></label><label>Wallet<select id="savingsEntryWallet"></select></label></div>
+      <label>Date<input id="savingsEntryDate" type="date" required></label>
+      <label>Notes (optional)<textarea id="savingsEntryNotes" rows="2" maxlength="1000"></textarea></label>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeSavingsEntryForm()">Cancel</button><button type="submit" class="primary-btn">Save entry</button></div>
+    </form>
+  </div>
+
+  <div id="walletModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="walletModalTitle">
+    <div class="modal-backdrop" onclick="closeWalletForm()"></div>
+    <form class="modal-card finance-modal" onsubmit="saveWallet(event)">
+      <div class="card-header"><h3 id="walletModalTitle">Add wallet</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeWalletForm()">×</button></div>
+      <label>Wallet name<input id="walletName" type="text" required maxlength="60" placeholder="Cash, GCash, Bank account…"></label>
+      <label>Opening balance (PHP)<input id="walletOpening" type="number" min="0" step="0.01" value="0" required></label>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeWalletForm()">Cancel</button><button type="submit" class="primary-btn">Save wallet</button></div>
+    </form>
+  </div>
+
+  <div id="recurringModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="recurringModalTitle">
+    <div class="modal-backdrop" onclick="closeRecurringForm()"></div>
+    <form class="modal-card finance-modal" onsubmit="saveRecurring(event)">
+      <div class="card-header"><h3 id="recurringModalTitle">Recurring transaction</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeRecurringForm()">×</button></div>
+      <label>Type<select id="recurringKind"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+      <label>Description<input id="recurringTitle" type="text" required maxlength="120"></label>
+      <div class="form-grid"><label>Category<input id="recurringCategory" type="text" maxlength="60" value="Bills and Utilities" required></label><label>Amount (PHP)<input id="recurringAmount" type="number" min="0.01" step="0.01" required></label></div>
+      <div class="form-grid"><label>Frequency<select id="recurringFrequency"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option><option value="yearly">Yearly</option></select></label><label>Payment method<select id="recurringPayment"></select></label></div>
+      <label>Wallet<select id="recurringWallet"></select></label>
+      <div class="form-grid"><label>Start date<input id="recurringStart" type="date" required></label><label>End date (optional)<input id="recurringEnd" type="date"></label></div>
+      <div class="modal-actions"><button type="button" class="secondary-btn" onclick="closeRecurringForm()">Cancel</button><button type="submit" class="primary-btn">Save schedule</button></div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

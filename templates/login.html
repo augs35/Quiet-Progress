@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Sign in · Quiet Progress</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="brand auth-brand">
+      <div class="brand-mark">QP</div>
+      <div><strong>Quiet Progress</strong><small>Private personal dashboard</small></div>
+    </div>
+    <p class="section-kicker">OWNER ACCESS</p>
+    <h1>Welcome back.</h1>
+    <p class="auth-description">Sign in to continue to your habits, tasks, and finances.</p>
+    {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/login" class="auth-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <label for="ownerPassword">Owner password</label>
+      <input id="ownerPassword" type="password" name="password" autocomplete="current-password" required autofocus>
+      <button type="submit" class="primary-btn">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>
