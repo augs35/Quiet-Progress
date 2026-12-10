@@ -19,18 +19,26 @@
       </div>
 
       <nav class="nav-list" aria-label="Main navigation">
-        <button class="nav active" type="button" data-view="habits">
+        <button class="nav active" type="button" data-view="habits" aria-pressed="true">
           <span class="nav-icon">✓</span>
           <span>Habits</span>
         </button>
-        <button class="nav" type="button" data-view="tasks">
+        <button class="nav" type="button" data-view="tasks" aria-pressed="false">
           <span class="nav-icon">☷</span>
           <span>Tasks</span>
         </button>
-        <button class="nav" type="button" data-view="budget">
+        <button class="nav" type="button" data-view="budget" aria-pressed="false">
           <span class="nav-icon">₱</span>
           <span>Budget</span>
         </button>
+        <label class="mobile-tracker-switcher" for="mobileTrackerSelect">
+          <span>Tracker</span>
+          <select id="mobileTrackerSelect" aria-label="Choose tracker">
+            <option value="habits">Habits</option>
+            <option value="tasks">Tasks</option>
+            <option value="budget">Budget</option>
+          </select>
+        </label>
       </nav>
 
       <div class="sidebar-footer">
@@ -541,14 +549,18 @@
   <div id="backupModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle">
     <div class="modal-backdrop" onclick="closeBackupModal()"></div>
     <section class="modal-card backup-modal">
-      <div class="card-header"><div><h3 id="backupModalTitle">Data &amp; backups</h3><span class="panel-caption">Keep a copy of your complete Quiet Progress database.</span></div><button type="button" class="close-btn" aria-label="Close" onclick="closeBackupModal()">×</button></div>
-      <div class="backup-action-block"><div><strong>Download a backup</strong><p>Save a complete SQLite database file to this device. It includes habits, check-ins, tasks, budgets, wallets, and history.</p></div><a class="primary-btn backup-download-btn" href="/api/backup">Download database (.db)</a></div>
+      <div class="card-header"><div><p class="section-kicker">YOUR DATA</p><h3 id="backupModalTitle">Data &amp; backups</h3><span class="panel-caption">Download a copy or restore saved progress.</span></div><button type="button" class="close-btn" aria-label="Close" onclick="closeBackupModal()">×</button></div>
+      <section class="backup-action-block backup-download-card" aria-labelledby="backupDownloadTitle">
+        <div class="backup-action-copy"><span class="backup-action-icon" aria-hidden="true">↓</span><div><strong id="backupDownloadTitle">Download a backup</strong><p>Save a complete database file to this device. It includes habits, check-ins, tasks, budgets, wallets, and history.</p></div></div>
+        <a class="primary-btn backup-download-btn" href="/api/backup">Download backup (.db)</a>
+      </section>
       <form id="restoreDatabaseForm" class="backup-action-block backup-restore-form" onsubmit="restoreDatabase(event)">
-        <div><strong>Restore a backup</strong><p class="backup-warning">Restore replaces all current progress with the selected file. Download a fresh backup first if you may need the current data.</p></div>
-        <label>Database file<input id="restoreDatabaseFile" type="file" name="backup_file" accept=".db,.sqlite,.sqlite3" required></label>
+        <div class="backup-action-copy"><span class="backup-action-icon restore-icon" aria-hidden="true">↥</span><div><strong>Restore a backup</strong><p class="backup-warning">Restoring replaces all current progress. Download a fresh backup first if you may need the current data.</p></div></div>
+        <label class="backup-file-label">Choose a database backup<input id="restoreDatabaseFile" type="file" name="backup_file" accept=".db,.sqlite,.sqlite3" required><small>Supported files: .db, .sqlite, .sqlite3</small></label>
         <button id="restoreDatabaseButton" type="submit" class="danger-btn">Restore database</button>
       </form>
-      <p id="backupRestoreStatus" class="task-meta" role="status"></p>
+      <p class="backup-privacy-note">Backups contain your personal data. Store them somewhere private, especially when using hosting with temporary storage.</p>
+      <p id="backupRestoreStatus" class="task-meta backup-status" role="status" aria-live="polite"></p>
     </section>
   </div>
 

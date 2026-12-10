@@ -1249,18 +1249,26 @@ async function restoreDatabase(event){
 }
 function shiftMonth(delta){let d=new Date(state.month+"-01T12:00:00");d.setMonth(d.getMonth()+delta);$("monthPicker").value=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;loadData().catch(error=>toast(error.message))}
 
-document.querySelectorAll(".nav").forEach(button=>button.addEventListener("click",()=>{
-  document.querySelectorAll(".nav").forEach(item=>item.classList.remove("active"));
-  button.classList.add("active");
-  const view=button.dataset.view;
+function showTrackerView(view){
+  const views={habits:"Habit Tracker",tasks:"Task Tracker",budget:"Budget Tracker"};
+  if(!Object.prototype.hasOwnProperty.call(views,view))return;
+  document.querySelectorAll(".nav").forEach(button=>{
+    const active=button.dataset.view===view;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-pressed",String(active));
+  });
+  $("mobileTrackerSelect").value=view;
   $("habitView").classList.toggle("hidden",view!=="habits");
   $("taskView").classList.toggle("hidden",view!=="tasks");
   $("budgetView").classList.toggle("hidden",view!=="budget");
-  $("pageTitle").textContent={habits:"Habit Tracker",tasks:"Task Tracker",budget:"Budget Tracker"}[view];
+  $("pageTitle").textContent=views[view];
   if(view==="habits"&&state.habit_analytics)renderHabits();
   if(view==="tasks"&&state.task_analytics)renderTasks();
   if(view==="budget")loadFinanceData().catch(error=>toast(error.message));
-}));
+}
+
+document.querySelectorAll(".nav").forEach(button=>button.addEventListener("click",()=>showTrackerView(button.dataset.view)));
+$("mobileTrackerSelect").addEventListener("change",event=>showTrackerView(event.target.value));
 
 document.querySelectorAll(".finance-tab").forEach(button=>button.addEventListener("click",()=>showFinancePanel(button.dataset.financeView)));
 $("monthlyBudgetForm").addEventListener("submit",saveMonthlyBudget);
