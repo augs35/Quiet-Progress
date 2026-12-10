@@ -71,16 +71,21 @@ Task creation/completion timestamps are recorded for tasks managed after the upg
    ```
    If you use GitHub's browser upload instead, select only the source files and deployment configuration—do not upload `tracker.db`, `.venv`, or backups.
 
-## Deploy on Render
+## Deploy on Render (Free Web Service)
 
-The repository includes `render.yaml` for a Python web service, health check, and database path at `/var/data/tracker.db`.
+You can deploy from the Render dashboard without using a Blueprint:
 
-1. Connect the private GitHub repository to Render and choose **New → Blueprint**. Select the repository and review the resources in `render.yaml`.
-2. The Blueprint uses a **Starter** web service and a 1 GB persistent disk mounted at `/var/data`. Render currently requires a paid web service for persistent disks. Do not deploy this SQLite setup on an ephemeral/free service: its database can be lost on restart or deploy.
-3. Set `APP_PASSWORD` in the Render service environment to a unique password with at least 16 characters. The app refuses to start in production without it. Render generates `SECRET_KEY`; keep both values private and never put them in GitHub.
-4. Deploy and wait for the `/healthz` check to pass. Sign in with the owner password.
-5. To move your current local progress, first download a backup from the local app. In the deployed app, open **Backups**, select that `.db` file, and confirm restore. This replaces the newly initialized Render database with your local progress.
-6. Download backups regularly to your device and store them privately. Render disk snapshots are useful for recovery, but they are not a substitute for keeping your own downloaded backup.
+1. Push this project to GitHub, then in Render choose **New + → Web Service** (or **Projects → New Service → Web Service**) and connect the `Quiet-Progress` repository.
+2. Select the branch to deploy and configure the service:
+   - **Language / Runtime:** Python
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `gunicorn --workers 1 --threads 4 --timeout 120 wsgi:app`
+   - **Instance Type:** Free
+3. In the service's **Environment** settings, add `APP_PASSWORD` with a unique password of at least 16 characters and `SECRET_KEY` with a securely generated random value. For example, generate a key locally with `python -c "import secrets; print(secrets.token_hex(32))"`. Keep both values private; never put them in GitHub.
+4. Create the service and wait for the deployment to finish. Sign in with the `APP_PASSWORD` you configured.
+5. To copy local progress, download a database backup from the local app, then open **Backups** in the deployed app and restore that `.db` file.
+
+**Important:** The Free Web Service has an ephemeral filesystem and this app stores its data in a SQLite file. The database and all progress on the service can be lost when Render restarts or redeploys it. Download backups regularly and keep them somewhere private; restoring a backup recovers data only up to the time that backup was made. This free setup is best for trying out the app, not for retaining important data. Persistent SQLite storage requires a paid Render service with a persistent disk. The `render.yaml` file is for that paid Blueprint setup; you can ignore it when creating a Free Web Service manually.
 
 The app uses one SQLite file and one Gunicorn worker; keep it on a single Render instance. For a local password-protected run in PowerShell, set the values before starting the app:
 
