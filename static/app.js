@@ -158,7 +158,7 @@ function renderHabitAnalytics(){
 }
 
 function drawMonthlyHabitTrend(months){
-  const canvas=$("monthlyHabitChart"),ctx=canvas.getContext("2d"),width=canvas.clientWidth,height=180,ratio=window.devicePixelRatio||1;
+  const canvas=$("monthlyHabitChart"),ctx=canvas.getContext("2d"),width=canvas.clientWidth,height=200,ratio=window.devicePixelRatio||1;
   canvas.style.height=`${height}px`;canvas.width=width*ratio;canvas.height=height*ratio;ctx.scale(ratio,ratio);ctx.clearRect(0,0,width,height);
   const pad={left:32,right:12,top:14,bottom:29},plotWidth=width-pad.left-pad.right,plotHeight=height-pad.top-pad.bottom;
   ctx.font="9px Segoe UI, Arial";ctx.strokeStyle="rgba(132,152,195,.14)";ctx.fillStyle="#8290a8";
