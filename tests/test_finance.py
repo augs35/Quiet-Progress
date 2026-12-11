@@ -69,10 +69,127 @@ class FinanceTests(unittest.TestCase):
             self.assertEqual(con.execute("SELECT COUNT(*) FROM habits").fetchone()[0], 1)
             self.assertEqual(con.execute("SELECT COUNT(*) FROM checks").fetchone()[0], 1)
             self.assertEqual(con.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
-            amount = con.execute(
-                "SELECT amount_cents FROM budget_transactions WHERE title='Legacy expense'"
-            ).fetchone()[0]
-            self.assertEqual(amount, 12345)
+            transaction = con.execute(
+                "SELECT amount_cents,related_tracker,related_reference FROM budget_transactions WHERE title='Legacy expense'"
+            ).fetchone()
+            self.assertEqual(transaction["amount_cents"], 12345)
+            self.assertEqual(transaction["related_tracker"], "")
+            self.assertEqual(transaction["related_reference"], "")
+
+    def test_transaction_references_persist_on_create_and_edit(self):
+        created = self.client.post(
+            "/api/budget/transactions",
+            json={
+                "kind": "expense",
+                "title": "Savings contribution",
+                "amount": "12.50",
+                "transaction_date": "2025-02-10",
+                "related_tracker": "savings",
+                "related_reference": "Emergency fund",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        transaction_id = created.json["id"]
+        fetched = self.client.get(f"/api/finance/transactions/{transaction_id}")
+        self.assertEqual(fetched.json["related_tracker"], "savings")
+        self.assertEqual(fetched.json["related_reference"], "Emergency fund")
+
+        updated = self.client.patch(
+            f"/api/finance/transactions/{transaction_id}",
+            json={"related_tracker": "debt", "related_reference": "Loan 1"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        fetched = self.client.get(f"/api/finance/transactions/{transaction_id}")
+        self.assertEqual(fetched.json["related_tracker"], "debt")
+        self.assertEqual(fetched.json["related_reference"], "Loan 1")
+
+    def test_transaction_rejects_invalid_amount_date_and_reference(self):
+        base = {
+            "kind": "expense",
+            "title": "Invalid transaction",
+            "amount": "1.001",
+            "transaction_date": "2025-02-10",
+        }
+        self.assertEqual(
+            self.client.post("/api/budget/transactions", json=base).status_code, 400
+        )
+        base["amount"] = "1.00"
+        base["transaction_date"] = "2025-02-30"
+        self.assertEqual(
+            self.client.post("/api/budget/transactions", json=base).status_code, 400
+        )
+        base["transaction_date"] = "2025-02-10"
+        base["related_tracker"] = "fitness"
+        base["related_reference"] = "Workout"
+        self.assertEqual(
+            self.client.post("/api/budget/transactions", json=base).status_code, 400
+        )
+
+    def test_reports_exclude_wallet_transfers_and_savings_entries(self):
+        first_wallet = self.client.post(
+            "/api/finance/wallets",
+            json={"name": "Primary", "opening_balance": "100.00"},
+        ).json["id"]
+        second_wallet = self.client.post(
+            "/api/finance/wallets",
+            json={"name": "Reserve", "opening_balance": "0"},
+        ).json["id"]
+        goal = self.client.post(
+            "/api/finance/savings/goals",
+            json={"name": "Emergency fund", "target_amount": "50"},
+        ).json["id"]
+        self.assertEqual(
+            self.client.post(
+                f"/api/finance/savings/goals/{goal}/entries",
+                json={
+                    "kind": "contribution",
+                    "amount": "25",
+                    "entry_date": "2025-02-10",
+                    "wallet_id": first_wallet,
+                },
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/finance/wallet-transfers",
+                json={
+                    "from_wallet_id": first_wallet,
+                    "to_wallet_id": second_wallet,
+                    "amount": "10",
+                    "transfer_date": "2025-02-10",
+                },
+            ).status_code,
+            201,
+        )
+        for kind, title, amount in (
+            ("income", "Pay", "100"),
+            ("expense", "Groceries", "20"),
+        ):
+            response = self.client.post(
+                "/api/budget/transactions",
+                json={
+                    "kind": kind,
+                    "title": title,
+                    "amount": amount,
+                    "transaction_date": "2025-02-10",
+                },
+            )
+            self.assertEqual(response.status_code, 201)
+
+        report = self.client.post(
+            "/api/finance/reports",
+            json={"start": "2025-01-01", "end": "2025-12-31"},
+        )
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.json["income_cents"], 10000)
+        self.assertEqual(report.json["expense_cents"], 14345)
+        self.assertEqual(report.json["net_cents"], -4345)
+        self.assertEqual(report.json["transaction_count"], 3)
+        monthly = self.client.get("/api/finance/summary?month=2025-02")
+        self.assertEqual(monthly.status_code, 200)
+        self.assertEqual(monthly.json["income_cents"], 10000)
+        self.assertEqual(monthly.json["expense_cents"], 14345)
 
     def test_deleting_savings_entry_reconciles_wallet_balance(self):
         wallet = self.client.post(

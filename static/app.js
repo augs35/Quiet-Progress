@@ -2,10 +2,12 @@ let state={habits:[],archived_habits:[],checks:[],tasks:[],transactions:[],month
 let financeData={summary:null,budget:null,wallets:[],goals:[],transactions:[],recurring:[],notifications:[],calendar:[]};
 let editingTransactionId=null,editingGoalId=null,editingWalletId=null,editingRecurringId=null,selectedSavingsGoalId=null,selectedDetailTransaction=null,activeFinancePanel="overview";
 let editingHabitId=null,selectedHistoryHabitId=null,selectedMilestoneHabitId=null,showArchivedHabits=false,habitReminderTimer=null;
+let transactionFilterMonth="";
 const sentHabitReminders=new Set();
 let editingTaskId=null,taskView="list",taskCalendarMonth=localDate().slice(0,7),showArchivedTasks=false,taskReminderTimer=null,savingTask=false;
 const sentTaskNotices=new Set();
 const $=id=>document.getElementById(id);
+const currencyCode=document.querySelector('meta[name="currency-code"]')?.content||"PHP";
 const monthNames=["January","February","March","April","May","June","July","August","September","October","November","December"];
 const expenseCategories=["Food and Groceries","Transportation","Bills and Utilities","Rent","Shopping","Entertainment","Healthcare","Education","Subscriptions","Personal Care","Other Expenses"];
 const incomeCategories=["Salary","Allowance","Freelance","Business","Investments","Gifts","Other Income"];
@@ -23,7 +25,7 @@ async function api(url,method="GET",body){
 }
 function toast(s){let t=$("toast");t.textContent=s;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2200)}
 function localDate(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`}
-function formatMoney(cents){return new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(Number(cents||0)/100)}
+function formatMoney(cents){return new Intl.NumberFormat("en-PH",{style:"currency",currency:currencyCode}).format(Number(cents||0)/100)}
 function formatMoneyAmount(amount){return formatMoney(Math.round(Number(amount||0)*100))}
 function formatDate(value){if(!value)return "—";let [y,m,d]=value.slice(0,10).split("-").map(Number);return new Intl.DateTimeFormat("en-PH",{month:"short",day:"numeric",year:"numeric"}).format(new Date(y,m-1,d))}
 async function loadData(){
@@ -96,16 +98,30 @@ function renderHabits(){
 function scheduleLabel(habit){
   if(habit.schedule_type==="daily")return"Every day";
   if(habit.schedule_type==="weekly"&&habit.schedule_days.length)return habit.schedule_days.map(day=>habitWeekdays[day].slice(0,3)).join(", ");
-  if(habit.schedule_type==="monthly"&&habit.schedule_days.length)return`Monthly · day ${habit.schedule_days.join(", ")}`;
+  if(habit.schedule_type==="monthly"&&habit.schedule_days.length)return`Custom · day ${habit.schedule_days.join(", ")}`;
   return`Flexible · ${habit.schedule_frequency} per ${habit.schedule_type==="weekly"?"week":"month"}`;
 }
 
 function renderHabitCards(){
-  $("habitManagementList").innerHTML=state.habits.length?state.habits.map((habit,index)=>{
+  const query=$("habitSearch").value.trim().toLocaleLowerCase();
+  const category=$("habitCategoryFilter").value;
+  const sort=$("habitSort").value;
+  let habits=state.habits.filter(habit=>{
+    if(category!=="All"&&habit.category!==category)return false;
+    return !query||`${habit.name} ${habit.description} ${habit.category}`.toLocaleLowerCase().includes(query);
+  });
+  if(sort==="name")habits.sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+  if(sort==="streak")habits.sort((a,b)=>b.metrics.current_streak-a.metrics.current_streak||a.name.localeCompare(b.name));
+  if(sort==="rate")habits.sort((a,b)=>b.metrics.completion_rate-a.metrics.completion_rate||a.name.localeCompare(b.name));
+  $("habitManagementList").innerHTML=habits.length?habits.map(habit=>{
+    const index=state.habits.indexOf(habit);
     const metrics=habit.metrics,month=habit.month_stats;
     const milestones=habit.milestones.map(item=>`<div class="habit-milestone ${item.is_achieved?'achieved':''}"><div><span>${escapeHtml(milestoneLabel(item))}</span><b>${item.current}/${item.target}</b><button type="button" class="mini-action" aria-label="Remove milestone" onclick="deleteMilestone(${habit.id},${item.id})">×</button></div><div class="milestone-track"><span style="width:${item.progress}%"></span></div></div>`).join("");
-    return `<article class="card habit-loadout" style="--habit-color:${habit.color}"><div class="loadout-heading"><span class="loadout-icon">${escapeHtml(habit.icon)}</span><div class="loadout-title"><h3>${escapeHtml(habit.name)}</h3><span>${escapeHtml(habit.category)} · ${escapeHtml(scheduleLabel(habit))}</span></div><div class="loadout-order"><button type="button" class="mini-action" aria-label="Move ${escapeHtml(habit.name)} up" ${index===0?'disabled':''} onclick="reorderHabit(${index},-1)">↑</button><button type="button" class="mini-action" aria-label="Move ${escapeHtml(habit.name)} down" ${index===state.habits.length-1?'disabled':''} onclick="reorderHabit(${index},1)">↓</button></div></div>${habit.description?`<p class="loadout-description">${escapeHtml(habit.description)}</p>`:''}<div class="loadout-metrics"><span><b>${metrics.current_streak}</b> current ${escapeHtml(metrics.streak_unit)} streak</span><span><b>${metrics.longest_streak}</b> longest</span><span><b>${metrics.completion_rate}%</b> lifetime rate</span><span><b>${month.completed}/${month.scheduled}</b> this month</span></div><div class="habit-next-line">Last done: ${metrics.last_completed_date?formatDate(metrics.last_completed_date):"Never"} <span>·</span> Next: ${escapeHtml(metrics.next_scheduled_day==="Flexible"?"Flexible session":metrics.next_scheduled_day.includes("·")?metrics.next_scheduled_day:formatDate(metrics.next_scheduled_day))}</div>${milestones?`<div class="habit-milestones">${milestones}</div>`:''}<div class="habit-card-actions"><button type="button" class="secondary-btn compact-btn" onclick="openHabitForm(${habit.id})">Edit</button><button type="button" class="secondary-btn compact-btn" onclick="viewHabitHistory(${habit.id})">History</button><button type="button" class="secondary-btn compact-btn" onclick="openMilestoneForm(${habit.id})">+ Milestone</button><button type="button" class="delete-btn" aria-label="Archive ${escapeHtml(habit.name)}" onclick="archiveHabit(${habit.id})">Archive</button></div></article>`;
-  }).join(""):'<div class="empty-card"><span class="empty-orbit">✦</span><h3>No active habits yet</h3><p>Create your first habit or restore an archived one to start building momentum.</p><button class="primary-btn" type="button" onclick="openHabitForm()">Create a habit</button></div>';
+    const relatedRecord=habit.related_tracker?(state.habit_related_records?.[habit.related_tracker]||[]).find(item=>item.id===habit.related_id):null;
+    const related=habit.related_tracker?`<div class="habit-next-line">Related: ${habit.related_tracker==="task"?"Task":"Savings goal"} · ${escapeHtml(relatedRecord?.name||`#${habit.related_id}`)}</div>`:"";
+    const canReorder=sort==="order"&&category==="All"&&!query;
+    return `<article class="card habit-loadout" style="--habit-color:${habit.color}"><div class="loadout-heading"><span class="loadout-icon">${escapeHtml(habit.icon)}</span><div class="loadout-title"><h3>${escapeHtml(habit.name)}</h3><span>${escapeHtml(habit.category)} · ${escapeHtml(scheduleLabel(habit))}</span></div>${canReorder?`<div class="loadout-order"><button type="button" class="mini-action" aria-label="Move ${escapeHtml(habit.name)} up" ${index===0?'disabled':''} onclick="reorderHabit(${index},-1)">↑</button><button type="button" class="mini-action" aria-label="Move ${escapeHtml(habit.name)} down" ${index===state.habits.length-1?'disabled':''} onclick="reorderHabit(${index},1)">↓</button></div>`:""}</div>${habit.description?`<p class="loadout-description">${escapeHtml(habit.description)}</p>`:''}<div class="loadout-metrics"><span><b>${metrics.current_streak}</b> current ${escapeHtml(metrics.streak_unit)} streak</span><span><b>${metrics.longest_streak}</b> longest</span><span><b>${metrics.completion_rate}%</b> lifetime rate</span><span><b>${month.completed}/${month.scheduled}</b> this month</span></div><div class="habit-next-line">Last done: ${metrics.last_completed_date?formatDate(metrics.last_completed_date):"Never"} <span>·</span> Next: ${escapeHtml(metrics.next_scheduled_day==="Flexible"?"Flexible session":metrics.next_scheduled_day.includes("·")?metrics.next_scheduled_day:formatDate(metrics.next_scheduled_day))}</div>${related}${milestones?`<div class="habit-milestones">${milestones}</div>`:''}<div class="habit-card-actions"><button type="button" class="secondary-btn compact-btn" onclick="openHabitForm(${habit.id})">Edit</button><button type="button" class="secondary-btn compact-btn" onclick="viewHabitHistory(${habit.id})">History</button><button type="button" class="secondary-btn compact-btn" onclick="openMilestoneForm(${habit.id})">+ Milestone</button><button type="button" class="delete-btn" aria-label="Archive ${escapeHtml(habit.name)}" onclick="archiveHabit(${habit.id})">Archive</button></div></article>`;
+  }).join(""):'<div class="empty-card"><span class="empty-orbit">✦</span><h3>No matching habits</h3><p>Try a different search or category, or create a new habit.</p><button class="primary-btn" type="button" onclick="openHabitForm()">Create a habit</button></div>';
 }
 
 function milestoneLabel(item){
@@ -118,7 +134,7 @@ function renderArchivedHabits(){
   const archived=state.archived_habits||[];
   $("archivedHabitToggle").textContent=`Archived habits (${archived.length})`;
   $("archivedHabitList").classList.toggle("hidden",!showArchivedHabits);
-  $("archivedHabitList").innerHTML=archived.length?archived.map(habit=>`<article class="archived-habit-row"><span class="loadout-icon">${escapeHtml(habit.icon)}</span><div><strong>${escapeHtml(habit.name)}</strong><small>${escapeHtml(habit.category)} · ${habit.metrics.completed_total} historical check-ins</small></div><button type="button" class="secondary-btn compact-btn" onclick="viewHabitHistory(${habit.id})">History</button><button type="button" class="primary-btn compact-btn" onclick="restoreHabit(${habit.id})">Restore</button></article>`).join(""):'<p class="budget-empty">No archived habits. Archived habits keep their complete check-in history.</p>';
+  $("archivedHabitList").innerHTML=archived.length?archived.map(habit=>`<article class="archived-habit-row"><span class="loadout-icon">${escapeHtml(habit.icon)}</span><div><strong>${escapeHtml(habit.name)}</strong><small>${escapeHtml(habit.category)} · ${habit.history_record_count} historical check-ins</small></div><button type="button" class="secondary-btn compact-btn" onclick="viewHabitHistory(${habit.id})">History</button><button type="button" class="primary-btn compact-btn" onclick="restoreHabit(${habit.id})">Restore</button>${habit.history_record_count===0&&habit.milestones.length===0?`<button type="button" class="delete-btn" onclick="permanentlyDeleteHabit(${habit.id})">Delete</button>`:""}</article>`).join(""):'<p class="budget-empty">No archived habits. Archived habits keep their complete check-in history.</p>';
 }
 
 function renderWeeklySummary(){
@@ -131,6 +147,8 @@ function renderHabitAnalytics(){
   const analytics=state.habit_analytics||{};
   drawChart(analytics.trend||[]);
   drawMonthlyHabitTrend(analytics.monthly_trend||[]);
+  $("yearlyHabitTitle").textContent=`${state.month.slice(0,4)} at a glance`;
+  drawYearlyHabitTrend(analytics.yearly_trend||[]);
   $("categoryHabitRates").innerHTML=(analytics.category_rates||[]).map(item=>`<div class="category-rate-row"><span>${escapeHtml(item.category)}</span><div class="category-rate-track"><i style="width:${item.rate}%"></i></div><b>${item.rate}%</b><small>${item.completed}/${item.scheduled}</small></div>`).join("")||'<p class="budget-empty">Category analytics will appear once schedules are completed.</p>';
   $("habitHeatmap").innerHTML=(analytics.heatmap||[]).map(item=>{
     const intensity=item.scheduled?Math.min(4,Math.ceil(item.completed*4/item.scheduled)):Math.min(4,item.completed);
@@ -152,6 +170,22 @@ function drawMonthlyHabitTrend(months){
     ctx.fillStyle=gradient;ctx.fillRect(x,pad.top+plotHeight-barHeight,barWidth,barHeight);
     ctx.fillStyle="#c1ccdf";ctx.textAlign="center";ctx.fillText(item.label,x+barWidth/2,height-10);
     if(item.scheduled)ctx.fillText(`${item.rate}%`,x+barWidth/2,Math.max(10,pad.top+plotHeight-barHeight-4));
+  });
+  ctx.textAlign="left";
+}
+
+function drawYearlyHabitTrend(months){
+  const canvas=$("yearlyHabitChart"),ctx=canvas.getContext("2d"),width=canvas.clientWidth,height=150,ratio=window.devicePixelRatio||1;
+  canvas.style.height=`${height}px`;canvas.width=width*ratio;canvas.height=height*ratio;ctx.scale(ratio,ratio);ctx.clearRect(0,0,width,height);
+  const pad={left:28,right:8,top:12,bottom:22},plotWidth=width-pad.left-pad.right,plotHeight=height-pad.top-pad.bottom;
+  ctx.font="8px Segoe UI, Arial";ctx.strokeStyle="rgba(132,152,195,.14)";ctx.fillStyle="#8290a8";
+  for(let tick=0;tick<=4;tick++){const y=pad.top+plotHeight*tick/4;ctx.beginPath();ctx.moveTo(pad.left,y);ctx.lineTo(width-pad.right,y);ctx.stroke();ctx.fillText(`${100-tick*25}%`,0,y+3)}
+  const group=plotWidth/Math.max(months.length,1),barWidth=Math.max(2,Math.min(16,group*.55));
+  months.forEach((item,index)=>{
+    const x=pad.left+group*index+(group-barWidth)/2,barHeight=item.rate/100*plotHeight;
+    ctx.fillStyle=item.scheduled?"#35f0d0":"rgba(132,152,195,.08)";
+    ctx.fillRect(x,pad.top+plotHeight-barHeight,barWidth,Math.max(barHeight,1));
+    ctx.fillStyle="#c1ccdf";ctx.textAlign="center";ctx.fillText(item.label,x+barWidth/2,height-6);
   });
   ctx.textAlign="left";
 }
@@ -182,9 +216,23 @@ function openHabitForm(habitId=null){
   $("habitReminderEnabled").checked=!!habit?.reminder_enabled;
   $("habitReminderTime").value=habit?.reminder_time||"09:00";
   $("habitReminderMessage").value=habit?.reminder_message||"";
+  $("habitRelatedTracker").value=habit?.related_tracker||"";
+  updateHabitRelationshipControls(habit?.related_id||"");
   updateScheduleControls();
   $("habitModal").classList.remove("hidden");
   $("habitName").focus();
+}
+
+function updateHabitRelationshipControls(selectedId=""){
+  const tracker=$("habitRelatedTracker").value;
+  const hasTracker=Boolean(tracker);
+  const records=state.habit_related_records?.[tracker]||[];
+  $("habitRelatedId").innerHTML=hasTracker
+    ?'<option value="">Choose a record</option>'+records.map(item=>`<option value="${item.id}">${escapeHtml(item.name)}</option>`).join("")
+    :'<option value="">Choose a tracker first</option>';
+  $("habitRelatedId").disabled=!hasTracker;
+  $("habitRelatedId").required=hasTracker;
+  $("habitRelatedId").value=selectedId?String(selectedId):"";
 }
 
 function closeHabitForm(){$("habitModal").classList.add("hidden")}
@@ -225,7 +273,10 @@ async function saveHabit(event){
     schedule_frequency:scheduleDays.length?scheduleDays.length:Number($("habitScheduleFrequency").value),
     reminder_enabled:$("habitReminderEnabled").checked,
     reminder_time:$("habitReminderTime").value,reminder_days:reminderDays,
-    reminder_message:$("habitReminderMessage").value
+    reminder_message:$("habitReminderMessage").value,
+    related_tracker:$("habitRelatedTracker").value,
+    related_id:$("habitRelatedTracker").value&&$("habitRelatedId").value
+      ?Number($("habitRelatedId").value):null
   };
   try{
     if(editingHabitId)await api(`/api/habits/${editingHabitId}`,"PATCH",payload);
@@ -245,6 +296,17 @@ async function archiveHabit(habitId){
 
 async function restoreHabit(habitId){
   try{await api(`/api/habits/${habitId}/restore`,"POST",{});await loadData();showArchivedHabits=true;renderArchivedHabits();toast("Habit restored.")}catch(error){toast(error.message)}
+}
+
+async function permanentlyDeleteHabit(habitId){
+  const habit=state.archived_habits.find(item=>item.id===habitId);
+  if(!habit||habit.history_record_count||habit.milestones.length)return;
+  if(!confirm(`Permanently delete “${habit.name}”? This cannot be undone.`))return;
+  try{
+    await api(`/api/habits/${habitId}/permanent`,"DELETE");
+    await loadData();
+    toast("Habit deleted.");
+  }catch(error){toast(error.message)}
 }
 
 async function reorderHabit(index,offset){
@@ -408,9 +470,11 @@ function taskCardHtml(task,compact=false,draggable=false){
   const overdue=task.due_date&&task.due_date<localDate()&&!["Completed","Cancelled"].includes(task.status);
   const subtaskText=task.subtask_total?`<span class="task-subtask-count">${task.subtask_completed}/${task.subtask_total} checklist</span>`:"";
   const tagHtml=(task.tags||[]).map(tag=>`<span class="task-tag">${escapeHtml(tag)}</span>`).join("");
+  const relatedRecord=task.related_tracker?(state.task_related_records?.[task.related_tracker]||[]).find(item=>item.id===task.related_id):null;
+  const relatedText=relatedRecord?` · Related: ${escapeHtml(relatedRecord.name)}`:"";
   return `<article class="task-item priority-${task.priority.toLowerCase()} ${task.status==="Completed"?"task-completed":""}" ${draggable?`draggable="true" ondragstart="startTaskDrag(event,${task.id})"`:""}>
     <div class="task-item-main"><div class="task-item-heading"><button class="task-title task-title-button" type="button" onclick="openTaskForm(${task.id})">${escapeHtml(task.title)}</button><span class="task-priority-chip ${task.priority.toLowerCase()}">${escapeHtml(task.priority)}</span></div>
-      <div class="task-meta">${escapeHtml(task.category||"Personal")} ${task.description?`· ${escapeHtml(task.description)}`:""}</div>
+      <div class="task-meta">${escapeHtml(task.category||"Personal")} ${task.description?`· ${escapeHtml(task.description)}`:""}${relatedText}</div>
       <div class="task-chip-row">${tagHtml}${subtaskText}</div></div>
     ${compact?"":`<div class="task-date ${overdue?"overdue":""}"><small>${overdue?"Overdue":task.due_date?"Due":"Deadline"}</small><span>${task.due_date?formatDate(task.due_date):"No due date"}</span></div>`}
     <select aria-label="Status for ${escapeHtml(task.title)}" value="${escapeHtml(task.status)}" onchange="changeStatus(${task.id},this.value)">${["Not Started","In Progress","On Hold","Completed","Cancelled"].map(status=>`<option ${task.status===status?"selected":""}>${status}</option>`).join("")}</select>
@@ -494,12 +558,13 @@ function renderTasks(){
   tasks.forEach(task=>counts[task.category||"Personal"]=(counts[task.category||"Personal"]||0)+1);
   $("taskSummary").innerHTML=Object.entries(counts).sort(([a],[b])=>a.localeCompare(b)).map(([category,count])=>`<div class="summary-pill">${escapeHtml(category)} <b>${count}</b></div>`).join("")||'<span class="task-meta">Your task categories will appear here.</span>';
   const empty='<p class="task-empty-note">No objectives match these filters. Add a task or clear the filters.</p>';
-  $("taskList").innerHTML=filtered.length?filtered.map(task=>taskCardHtml(task)).join(""):empty;
+  $("taskList").innerHTML=filtered.length?filtered.map(task=>taskCardHtml(task,taskView==="compact")).join(""):empty;
+  $("taskList").classList.toggle("task-list-compact",taskView==="compact");
   const columns=["Not Started","In Progress","On Hold","Completed","Cancelled"];
   $("taskKanban").innerHTML=columns.map(status=>`<section class="task-kanban-column" ondragover="allowTaskDrop(event)" ondrop="dropTask(event,'${status}')"><div class="task-kanban-heading"><h4>${status}</h4><span>${filtered.filter(task=>task.status===status).length}</span></div><div class="task-kanban-cards">${filtered.filter(task=>task.status===status).map(task=>taskCardHtml(task,true,true)).join("")||'<p class="task-empty-note">Drop an objective here.</p>'}</div></section>`).join("");
   renderTaskCalendar(filtered);
   renderTaskInsights();renderTaskAnalytics();renderArchivedTasks();
-  $("taskList").classList.toggle("hidden",taskView!=="list");
+  $("taskList").classList.toggle("hidden",taskView!=="list"&&taskView!=="compact");
   $("taskKanban").classList.toggle("hidden",taskView!=="kanban");
   $("taskCalendarView").classList.toggle("hidden",taskView!=="calendar");
   document.querySelectorAll("[data-task-view]").forEach(button=>button.classList.toggle("active",button.dataset.taskView===taskView));
@@ -519,6 +584,12 @@ function monthOffset(value,offset){let [year,month]=value.split("-").map(Number)
 function selectedMonthRange(){let [year,month]=state.month.split("-").map(Number);return {start:`${state.month}-01`,end:`${state.month}-${String(new Date(year,month,0).getDate()).padStart(2,"0")}`}}
 async function loadFinanceData(){
   const month=state.month;
+  if(transactionFilterMonth!==month){
+    const [year,number]=month.split("-").map(Number);
+    $("transactionStartDate").value=`${month}-01`;
+    $("transactionEndDate").value=`${month}-${String(new Date(year,number,0).getDate()).padStart(2,"0")}`;
+    transactionFilterMonth=month;
+  }
   const range=selectedMonthRange();
   const cashStart=monthOffset(month,-5)+"-01";
   const cashFlowRequest=api("/api/finance/reports","POST",{start:cashStart,end:range.end});
@@ -527,7 +598,7 @@ async function loadFinanceData(){
     api("/api/finance/budget?month="+month),
     api("/api/finance/wallets"),
     api("/api/finance/savings/goals"),
-    api("/api/finance/transactions?month="+month+"&limit=2000"),
+    api("/api/finance/transactions?limit=2000"),
     api("/api/finance/recurring"),
     api("/api/finance/notifications"),
     api("/api/finance/wallet-transfers"),
@@ -558,13 +629,12 @@ function renderBudget(){
   $("budgetExpenses").textContent=formatMoney(summary.expense_cents);
   $("budgetBalance").textContent=formatMoney(summary.net_cents);
   $("budgetBalance").classList.toggle("negative",summary.net_cents<0);
-  $("budgetSavings").textContent=formatMoney(summary.savings_cents);
+  $("budgetTransactionCount").textContent=summary.transaction_count;
   $("budgetRemaining").textContent=summary.remaining_budget_cents===null?"Not set":formatMoney(summary.remaining_budget_cents);
   $("budgetRemaining").classList.toggle("negative",summary.remaining_budget_cents!==null&&summary.remaining_budget_cents<0);
   $("budgetUtilization").textContent=summary.budget_cents===null?"Set a monthly budget":`${financeData.budget.percent}% of budget used`;
   $("incomeComparison").textContent=compareLabel(summary.income_cents,summary.previous_month.income_cents);
   $("expenseComparison").textContent=compareLabel(summary.expense_cents,summary.previous_month.expense_cents);
-  $("savingsProgress").textContent=`${financeData.goals.filter(goal=>goal.saved_cents>=goal.target_cents).length} goals completed`;
   drawComparisonChart(summary);
   drawCategoryChart("categoryChart",summary.categories);
   drawCashFlowChart(financeData.cashFlow.monthly);
@@ -602,7 +672,7 @@ function drawComparisonChart(summary){
   const top=30,bottom=35,left=42,right=14,plotH=h-top-bottom,plotW=w-left-right;
   const values=[summary.previous_month.income_cents,summary.income_cents,summary.previous_month.expense_cents,summary.expense_cents];
   const max=Math.max(1,...values);
-  for(let i=0;i<4;i++){const y=top+plotH*i/3;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();ctx.fillText(formatMoney(Math.round(max*(1-i/3))).replace("₱","₱"),2,y+4)}
+  for(let i=0;i<4;i++){const y=top+plotH*i/3;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();ctx.fillText(formatMoney(Math.round(max*(1-i/3))),2,y+4)}
   const groupWidth=plotW/2,barWidth=Math.min(34,groupWidth*.22);
   const groups=[{label:"Income",color:"#35f0d0",previous:summary.previous_month.income_cents,current:summary.income_cents},{label:"Expenses",color:"#f45bce",previous:summary.previous_month.expense_cents,current:summary.expense_cents}];
   groups.forEach((group,index)=>{
@@ -658,28 +728,38 @@ function renderForecast(forecast){
 function transactionRowMarkup(transaction){
   const sign=transaction.kind==="income"?"+":"−";
   const wallet=transaction.wallet_name||"Unassigned";
-  return `<div class="transaction-row ${transaction.kind}"><div class="transaction-icon" aria-hidden="true">${transaction.kind==="income"?"↗":"↘"}</div><button type="button" class="transaction-description transaction-open" onclick="openTransactionDetails(${transaction.id})"><strong>${escapeHtml(transaction.title)}</strong><span>${escapeHtml(transaction.category)} · ${formatDate(transaction.transaction_date)}</span></button><div class="transaction-meta">${escapeHtml(transaction.payment_method||"Other")}<small>${escapeHtml(wallet)}</small></div><strong class="transaction-amount">${sign}${formatMoney(transaction.amount_cents)}</strong><div class="transaction-actions"><button type="button" class="mini-action" aria-label="Edit ${escapeHtml(transaction.title)}" onclick="editTransaction(${transaction.id})">✎</button><button type="button" class="delete-btn" aria-label="Delete ${escapeHtml(transaction.title)}" onclick="deleteFinanceTransaction(${transaction.id})">×</button></div></div>`;
+  const related=transaction.related_tracker?`<small>Related: ${escapeHtml(transaction.related_tracker)} · ${escapeHtml(transaction.related_reference)}</small>`:"";
+  return `<div class="transaction-row ${transaction.kind}"><div class="transaction-icon" aria-hidden="true">${transaction.kind==="income"?"↗":"↘"}</div><button type="button" class="transaction-description transaction-open" onclick="openTransactionDetails(${transaction.id})"><strong>${escapeHtml(transaction.title)}</strong><span>${escapeHtml(transaction.category)} · ${formatDate(transaction.transaction_date)}</span></button><div class="transaction-meta">${escapeHtml(transaction.payment_method||"Other")}<small>${escapeHtml(wallet)}</small>${related}</div><strong class="transaction-amount">${sign}${formatMoney(transaction.amount_cents)}</strong><div class="transaction-actions"><button type="button" class="mini-action" aria-label="Edit ${escapeHtml(transaction.title)}" onclick="editTransaction(${transaction.id})">✎</button><button type="button" class="delete-btn" aria-label="Delete ${escapeHtml(transaction.title)}" onclick="deleteFinanceTransaction(${transaction.id})">×</button></div></div>`;
 }
 
 function renderFinanceTransactions(transactions){
   const list=$("financeTransactionList");
   if(!list)return;
-  $("transactionCountLabel").textContent=`${transactions.length} transaction${transactions.length===1?"":"s"} in ${monthNames[Number(state.month.slice(5))-1]} ${state.month.slice(0,4)}`;
+  const start=$("transactionStartDate").value,end=$("transactionEndDate").value;
+  $("transactionCountLabel").textContent=`${transactions.length} transaction${transactions.length===1?"":"s"}${start||end?` · ${start||"Any date"} to ${end||"Any date"}`:""}`;
   list.innerHTML=transactions.length?transactions.map(transactionRowMarkup).join(""):'<p class="budget-empty">No transactions match these filters.</p>';
   const categories=[...new Set(transactions.map(item=>item.category).filter(Boolean))].sort();
   const select=$("transactionCategoryFilter"),selected=select.value;
   select.innerHTML='<option value="">All categories</option>'+categories.map(category=>`<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("");
   select.value=categories.includes(selected)?selected:"";
+  const walletSelect=$("transactionWalletFilter"),selectedWallet=walletSelect.value;
+  walletSelect.innerHTML='<option value="">All accounts</option>'+financeData.wallets.map(wallet=>`<option value="${wallet.id}">${escapeHtml(wallet.name)}</option>`).join("");
+  walletSelect.value=financeData.wallets.some(wallet=>String(wallet.id)===selectedWallet)?selectedWallet:"";
 }
 
 let transactionFilterTimer;
 function filterFinanceTransactions(){
   clearTimeout(transactionFilterTimer);
   transactionFilterTimer=setTimeout(async()=>{
-    const params=new URLSearchParams({month:state.month,sort:$("transactionSort").value,limit:"2000"});
+    const start=$("transactionStartDate").value,end=$("transactionEndDate").value;
+    const params=new URLSearchParams({sort:$("transactionSort").value,limit:"2000"});
+    if(start||end){if(start)params.set("start",start);if(end)params.set("end",end)}
+    else params.set("month",state.month);
     if($("transactionSearch").value.trim())params.set("q",$("transactionSearch").value.trim());
     if($("transactionTypeFilter").value)params.set("kind",$("transactionTypeFilter").value);
     if($("transactionCategoryFilter").value)params.set("category",$("transactionCategoryFilter").value);
+    if($("transactionPaymentFilter").value)params.set("payment_method",$("transactionPaymentFilter").value);
+    if($("transactionWalletFilter").value)params.set("wallet_id",$("transactionWalletFilter").value);
     try{renderFinanceTransactions(await api("/api/finance/transactions?"+params.toString()))}catch(error){toast(error.message)}
   },180);
 }
@@ -704,10 +784,6 @@ function updateTransactionCategories(){
 }
 
 function monthDateLimits(inputId){
-  const [year,month]=state.month.split("-").map(Number);
-  const lastDay=new Date(year,month,0).getDate();
-  $(inputId).min=`${state.month}-01`;
-  $(inputId).max=`${state.month}-${String(lastDay).padStart(2,"0")}`;
   const today=localDate();
   $(inputId).value=today.slice(0,7)===state.month?today:`${state.month}-01`;
 }
@@ -724,6 +800,8 @@ function openTransactionForm(transaction=null){
   monthDateLimits("financeTransactionDate");
   $("financeTransactionDate").value=transaction?.transaction_date||$("financeTransactionDate").value;
   $("financeTransactionNotes").value=transaction?.notes||"";
+  $("financeRelatedTracker").value=transaction?.related_tracker||"";
+  $("financeRelatedReference").value=transaction?.related_reference||"";
   populateTransactionChoices();
   $("financeTransactionPayment").value=transaction?.payment_method||"Cash";
   $("financeTransactionWallet").value=transaction?.wallet_id||"";
@@ -743,7 +821,9 @@ async function saveFinanceTransaction(event){
     payment_method:$("financeTransactionPayment").value,
     wallet_id:$("financeTransactionWallet").value||null,
     transaction_date:$("financeTransactionDate").value,
-    notes:$("financeTransactionNotes").value
+    notes:$("financeTransactionNotes").value,
+    related_tracker:$("financeRelatedTracker").value,
+    related_reference:$("financeRelatedReference").value
   };
   try{
     if(editingTransactionId)await api(`/api/finance/transactions/${editingTransactionId}`,"PATCH",payload);
@@ -766,7 +846,7 @@ async function openTransactionDetails(id){
   try{
     const transaction=await api(`/api/finance/transactions/${id}`);
     selectedDetailTransaction=transaction;
-    $("transactionDetailsContent").innerHTML=`<div class="detail-amount ${transaction.kind}">${transaction.kind==="income"?"+":"−"}${formatMoney(transaction.amount_cents)}</div><dl><div><dt>Type</dt><dd>${transaction.kind==="income"?"Income":"Expense"}</dd></div><div><dt>Category</dt><dd>${escapeHtml(transaction.category)}</dd></div><div><dt>Date</dt><dd>${formatDate(transaction.transaction_date)}</dd></div><div><dt>Payment</dt><dd>${escapeHtml(transaction.payment_method)}</dd></div><div><dt>Wallet</dt><dd>${escapeHtml(transaction.wallet_name||"Unassigned")}</dd></div><div><dt>Notes</dt><dd>${escapeHtml(transaction.notes||"—")}</dd></div><div><dt>Added</dt><dd>${escapeHtml(transaction.created_at||"—")}</dd></div></dl>`;
+    $("transactionDetailsContent").innerHTML=`<div class="detail-amount ${transaction.kind}">${transaction.kind==="income"?"+":"−"}${formatMoney(transaction.amount_cents)}</div><dl><div><dt>Type</dt><dd>${transaction.kind==="income"?"Income":"Expense"}</dd></div><div><dt>Category</dt><dd>${escapeHtml(transaction.category)}</dd></div><div><dt>Date</dt><dd>${formatDate(transaction.transaction_date)}</dd></div><div><dt>Payment</dt><dd>${escapeHtml(transaction.payment_method)}</dd></div><div><dt>Account</dt><dd>${escapeHtml(transaction.wallet_name||"Unassigned")}</dd></div><div><dt>Related tracker</dt><dd>${escapeHtml(transaction.related_tracker||"—")}</dd></div><div><dt>Related record</dt><dd>${escapeHtml(transaction.related_reference||"—")}</dd></div><div><dt>Notes</dt><dd>${escapeHtml(transaction.notes||"—")}</dd></div><div><dt>Added</dt><dd>${escapeHtml(transaction.created_at||"—")}</dd></div></dl>`;
     $("transactionDetailsTitle").textContent=transaction.title;
     $("transactionDetailsModal").classList.remove("hidden");
   }catch(error){toast(error.message)}
@@ -983,8 +1063,8 @@ async function runFinancialReport(event){
   }catch(error){toast(error.message)}
 }
 function renderFinancialReport(report){
-  const cards=[["Income",report.income_cents,"teal"],["Expenses",report.expense_cents,"pink"],["Net",report.net_cents,"yellow"],["Savings change",report.savings_change_cents,"purple"]];
-  $("reportSummary").innerHTML=cards.map(([label,value,color])=>`<article class="stat-card accent-${color}"><span>${label}</span><strong>${formatMoney(value)}</strong></article>`).join("");
+  const cards=[["Income",report.income_cents,"teal",true],["Expenses",report.expense_cents,"pink",true],["Net cash flow",report.net_cents,"yellow",true],["Transactions",report.transaction_count,"purple",false]];
+  $("reportSummary").innerHTML=cards.map(([label,value,color,isMoney])=>`<article class="stat-card accent-${color}"><span>${label}</span><strong>${isMoney?formatMoney(value):value}</strong></article>`).join("");
   drawCategoryChart("reportCategoryChart",report.categories);
   drawDailyReportChart(report.daily);
   $("reportMonthlyList").innerHTML=report.monthly.length?report.monthly.map(item=>`<div class="report-month-row"><strong>${monthNames[Number(item.month.slice(5))-1]} ${item.month.slice(0,4)}</strong><span>Income ${formatMoney(item.income_cents)}</span><span>Expenses ${formatMoney(item.expense_cents)}</span><b>Net ${formatMoney(item.income_cents-item.expense_cents)}</b></div>`).join(""):'<p class="budget-empty">No financial activity in this range.</p>';
@@ -1092,6 +1172,8 @@ function openTaskForm(taskId=null,dueDate=null){
   $("taskReminderDate").value=task?.reminder_date||"";
   $("taskReminderTime").value=task?.reminder_time||"";
   $("taskReminderMessage").value=task?.reminder_message||"";
+  $("taskRelatedTracker").value=task?.related_tracker||"";
+  updateTaskRelationshipControls(task?.related_id||"");
   $("taskActivityList").innerHTML=task?'<p class="task-meta">Loading task activity...</p>':'<p class="task-meta">Save the task before adding checklist items or activity.</p>';
   $("taskSubtaskProgress").textContent=task?`${task.subtask_completed||0}/${task.subtask_total||0}`:"0/0";
   $("taskSubtaskEditor").innerHTML=task?'<p class="task-meta">Loading checklist...</p>':'<p class="task-meta">Save the objective first, then add checklist items here.</p>';
@@ -1101,6 +1183,17 @@ function openTaskForm(taskId=null,dueDate=null){
   if(task)loadTaskModalDetails(task.id).catch(error=>toast(error.message));
 }
 function closeTaskForm(){$("taskModal").classList.add("hidden")}
+function updateTaskRelationshipControls(selectedId=""){
+  const tracker=$("taskRelatedTracker").value;
+  const hasTracker=Boolean(tracker);
+  const records=state.task_related_records?.[tracker]||[];
+  $("taskRelatedId").innerHTML=hasTracker
+    ?'<option value="">Choose a record</option>'+records.map(item=>`<option value="${item.id}">${escapeHtml(item.name)}</option>`).join("")
+    :'<option value="">Choose a tracker first</option>';
+  $("taskRelatedId").disabled=!hasTracker;
+  $("taskRelatedId").required=hasTracker;
+  $("taskRelatedId").value=selectedId?String(selectedId):"";
+}
 function updateTaskRecurrenceControls(){
   const selected=$("taskRecurrenceType").value;
   $("taskRecurrenceIntervalWrap").classList.toggle("hidden",!selected);
@@ -1125,7 +1218,10 @@ async function saveTask(event){
     priority:$("taskPriority").value,status:$("taskStatus").value,start_date:$("taskStartDate").value||null,
     due_date:$("taskDate").value||null,tags:$("taskTags").value,notes:$("taskNotes").value,
     reminder_enabled:$("taskReminderEnabled").checked,reminder_date:$("taskReminderDate").value||null,
-    reminder_time:$("taskReminderTime").value,reminder_message:$("taskReminderMessage").value
+    reminder_time:$("taskReminderTime").value,reminder_message:$("taskReminderMessage").value,
+    related_tracker:$("taskRelatedTracker").value,
+    related_id:$("taskRelatedTracker").value&&$("taskRelatedId").value
+      ?Number($("taskRelatedId").value):null
   };
   if(editingTaskId||recurrenceType)payload.recurrence=recurrenceType?{
     type:recurrenceType,interval:Number($("taskRecurrenceInterval").value),
@@ -1276,8 +1372,12 @@ $("categoryBudgetForm").addEventListener("submit",saveCategoryBudget);
 $("transferForm").addEventListener("submit",transferFunds);
 $("reportForm").addEventListener("submit",runFinancialReport);
 $("habitScheduleType").addEventListener("change",updateScheduleControls);
+$("habitRelatedTracker").addEventListener("change",()=>updateHabitRelationshipControls());
+$("habitSearch").addEventListener("input",renderHabitCards);
+["habitCategoryFilter","habitSort"].forEach(id=>$(id).addEventListener("change",renderHabitCards));
 $("milestoneType").addEventListener("change",updateMilestoneTarget);
 $("taskForm").addEventListener("submit",saveTask);
+$("taskRelatedTracker").addEventListener("change",()=>updateTaskRelationshipControls());
 $("taskRecurrenceType").addEventListener("change",updateTaskRecurrenceControls);
 ["taskStatusFilter","taskPriorityFilter","taskCategoryFilter","taskDueFilter","taskSort"].forEach(id=>$(id).addEventListener("change",renderTasks));
 $("taskSearch").addEventListener("input",renderTasks);

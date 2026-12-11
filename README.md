@@ -3,18 +3,20 @@
 A local Flask web application inspired by the dark, colorful habit tracker shown in the reference video.
 
 ## Features
-- Monthly habit grid with daily, selected-weekday, selected-month-day, and flexible frequency schedules.
-- Habit creation/editing, categories, icons, colors, descriptions, accessible ordering, and archive/restore.
+- Monthly habit grid with daily, selected-weekday, selected-month-day custom, and flexible weekly/monthly schedules.
+- Habit creation/editing, categories, icons, colors, descriptions, search/filter/sort, accessible ordering, and archive/restore.
 - Schedule-aware daily, weekly, monthly, and lifetime completion statistics, current/longest streaks, history, and heatmap analytics.
+- Weekly, monthly, and yearly progress reports, with optional links to existing tasks or savings goals that do not copy tracker data.
+- Permanent deletion is limited to archived habits with no check-in or milestone history; otherwise, archive to preserve records.
 - Personal milestones and optional in-app reminders; browser notifications are opt-in and require permission.
-- Task mission control with priorities, descriptions, tags, start/due dates, search, filters, sorting, and list, Kanban, and calendar views.
-- Task details and activity history, editable checklists, duplicate/archive/restore, completion tracking, and custom categories.
+- Task mission control with priorities, descriptions, tags, start/due dates, search, filters, sorting, and list, compact, Kanban, and calendar views.
+- Task details and activity history, editable checklists, duplicate/archive/restore, completion tracking, custom categories, and optional references to habits or savings goals.
 - Optional daily, weekly, monthly, yearly, or custom recurring tasks with duplicate-safe instance generation and opt-in browser/in-app reminders.
 - Task statistics for pending, overdue, due-today, upcoming, completion rates, recent completions, categories, priorities, and weekly productivity.
 - Downloadable full SQLite backups and validated database restore from a local `.db` file.
 - Single-owner password protection and CSRF checks when configured for a public deployment.
 - Finance tracker with searchable transactions, monthly/category budgets, wallets and transfers, savings goals, recurring transactions, alerts, calendar, reports, and CSV export.
-- PHP currency support with exact integer-cent calculations and responsive dark-mode charts.
+- Configurable currency display (`CURRENCY_CODE`, defaults to PHP/₱) with exact integer-cent calculations and responsive dark-mode charts.
 - Responsive layout for desktop and mobile.
 - No external charting library or internet connection required after setup.
 
@@ -36,6 +38,8 @@ A local Flask web application inspired by the dark, colorful habit tracker shown
    python app.py
    ```
 7. Open **http://127.0.0.1:5000** in your browser.
+
+Set `CURRENCY_CODE` to a three-letter ISO currency code such as `USD` before starting the app to change the displayed currency; it defaults to `PHP`.
 
 The SQLite database `tracker.db` is created automatically the first time the app starts. Keep it in the project folder to retain your data.
 

@@ -38,6 +38,8 @@ def init_habits_db(db_factory):
             "reminder_message": "TEXT NOT NULL DEFAULT ''",
             "archived": "INTEGER NOT NULL DEFAULT 0",
             "start_date": "TEXT",
+            "related_tracker": "TEXT NOT NULL DEFAULT ''",
+            "related_id": "INTEGER",
         }
         for column, declaration in additions.items():
             if column not in columns:
@@ -407,6 +409,14 @@ def build_habit_payload(con, month):
         _habit_metrics(row, completed_by_habit[row["id"]], month, today)
         for row in archived_rows
     ]
+    checkin_counts = {
+        row["habit_id"]: row["count"]
+        for row in con.execute(
+            "SELECT habit_id,COUNT(*) AS count FROM checks GROUP BY habit_id"
+        )
+    }
+    for habit in active + archived:
+        habit["history_record_count"] = checkin_counts.get(habit["id"], 0)
     checks = [
         dict(row) for row in con.execute(
             """SELECT c.habit_id,c.day,c.done FROM checks c
@@ -562,6 +572,31 @@ def build_habit_payload(con, month):
             "rate": round(completed * 100 / scheduled) if scheduled else 0,
         })
 
+    yearly_trend = []
+    report_year = int(month[:4])
+    for month_number in range(1, 13):
+        trend_month = f"{report_year:04d}-{month_number:02d}"
+        trend_start, trend_end = _month_bounds(trend_month)
+        trend_end = min(trend_end, today)
+        scheduled = completed = 0
+        for habit in active:
+            habit_start = date.fromisoformat(habit["start_date"] or today.isoformat())
+            totals = _period_totals(
+                habit,
+                completed_by_habit[habit["id"]],
+                max(trend_start, habit_start),
+                trend_end,
+            )
+            scheduled += totals["scheduled"]
+            completed += totals["completed"]
+        yearly_trend.append({
+            "month": trend_month,
+            "label": date(report_year, month_number, 1).strftime("%b"),
+            "scheduled": scheduled,
+            "completed": completed,
+            "rate": round(completed * 100 / scheduled) if scheduled else 0,
+        })
+
     best_habit = max(
         (item for item in active if item["month_stats"]["scheduled"] and item["month_stats"]["completed"]),
         key=lambda item: (item["month_stats"]["rate"], item["month_stats"]["completed"], item["name"].lower()),
@@ -608,6 +643,7 @@ def build_habit_payload(con, month):
         "trend": trend,
         "weekly_trend": weekly_trend,
         "monthly_trend": monthly_trend,
+        "yearly_trend": yearly_trend,
         "category_rates": category_rates,
         "heatmap": [
             {
@@ -628,11 +664,24 @@ def build_habit_payload(con, month):
             for item in active
         ],
     }
+    related_records = {
+        "task": [
+            dict(row) for row in con.execute(
+                "SELECT id,title AS name FROM tasks ORDER BY title COLLATE NOCASE,id"
+            )
+        ],
+        "savings_goal": [
+            dict(row) for row in con.execute(
+                "SELECT id,name FROM savings_goals ORDER BY name COLLATE NOCASE,id"
+            )
+        ],
+    }
     return {
         "habits": active,
         "archived_habits": archived,
         "checks": checks,
         "habit_analytics": stats,
+        "habit_related_records": related_records,
     }
 
 
@@ -717,6 +766,20 @@ def _habit_fields(payload, existing=None):
         payload, "reminder_message", "reminder message",
         previous("reminder_message", ""), 120,
     )
+    related_tracker = payload.get(
+        "related_tracker", previous("related_tracker", "")
+    )
+    if related_tracker not in ("", "task", "savings_goal"):
+        raise HabitError("Choose a valid related tracker.")
+    related_id = payload.get("related_id", previous("related_id", None))
+    if related_tracker == "":
+        if related_id not in (None, ""):
+            raise HabitError("Choose a related tracker before entering its record.")
+        related_id = None
+    elif not _valid_habit_id(related_id):
+        raise HabitError("Choose a valid related record.")
+    else:
+        related_id = int(related_id)
     return {
         "name": name, "description": description, "category": category,
         "icon": icon, "color": color, "schedule_type": schedule_type,
@@ -726,6 +789,8 @@ def _habit_fields(payload, existing=None):
         "reminder_time": reminder_time,
         "reminder_days": json.dumps(reminder_days),
         "reminder_message": reminder_message,
+        "related_tracker": related_tracker,
+        "related_id": related_id,
     }
 
 
@@ -851,6 +916,12 @@ def create_habits_blueprint(db_factory):
                 "SELECT 1 FROM habits WHERE name=? COLLATE NOCASE", (fields["name"],)
             ).fetchone():
                 return jsonify(error="A habit with that name already exists."), 409
+            if fields["related_tracker"]:
+                table = "tasks" if fields["related_tracker"] == "task" else "savings_goals"
+                if not con.execute(
+                    f"SELECT 1 FROM {table} WHERE id=?", (fields["related_id"],)
+                ).fetchone():
+                    raise HabitError("The related record no longer exists.")
             order = con.execute(
                 "SELECT COALESCE(MAX(sort_order),-1)+1 FROM habits WHERE archived=0"
             ).fetchone()[0]
@@ -858,14 +929,15 @@ def create_habits_blueprint(db_factory):
                 """INSERT INTO habits
                 (name,sort_order,description,category,icon,color,schedule_type,
                  schedule_days,schedule_frequency,reminder_enabled,reminder_time,
-                 reminder_days,reminder_message,archived,start_date)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)""",
+                 reminder_days,reminder_message,archived,start_date,related_tracker,related_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)""",
                 (
                     fields["name"], order, fields["description"], fields["category"],
                     fields["icon"], fields["color"], fields["schedule_type"],
                     fields["schedule_days"], fields["schedule_frequency"],
                     fields["reminder_enabled"], fields["reminder_time"],
                     fields["reminder_days"], fields["reminder_message"], today,
+                    fields["related_tracker"], fields["related_id"],
                 ),
             )
         return jsonify(ok=True, id=cursor.lastrowid), 201
@@ -886,16 +958,24 @@ def create_habits_blueprint(db_factory):
             ).fetchone()
             if duplicate:
                 return jsonify(error="A habit with that name already exists."), 409
+            if fields["related_tracker"]:
+                table = "tasks" if fields["related_tracker"] == "task" else "savings_goals"
+                if not con.execute(
+                    f"SELECT 1 FROM {table} WHERE id=?", (fields["related_id"],)
+                ).fetchone():
+                    raise HabitError("The related record no longer exists.")
             con.execute(
                 """UPDATE habits SET name=?,description=?,category=?,icon=?,color=?,
                 schedule_type=?,schedule_days=?,schedule_frequency=?,reminder_enabled=?,
-                reminder_time=?,reminder_days=?,reminder_message=? WHERE id=?""",
+                reminder_time=?,reminder_days=?,reminder_message=?,
+                related_tracker=?,related_id=? WHERE id=?""",
                 (
                     fields["name"], fields["description"], fields["category"],
                     fields["icon"], fields["color"], fields["schedule_type"],
                     fields["schedule_days"], fields["schedule_frequency"],
                     fields["reminder_enabled"], fields["reminder_time"],
-                    fields["reminder_days"], fields["reminder_message"], habit_id,
+                    fields["reminder_days"], fields["reminder_message"],
+                    fields["related_tracker"], fields["related_id"], habit_id,
                 ),
             )
         return jsonify(ok=True)
@@ -934,6 +1014,29 @@ def create_habits_blueprint(db_factory):
         if not cursor.rowcount:
             return jsonify(error="Active habit not found."), 404
         return jsonify(ok=True, archived=True)
+
+    @blueprint.delete("/api/habits/<int:habit_id>/permanent")
+    def permanently_delete_habit(habit_id):
+        with db_factory() as con:
+            row = con.execute(
+                "SELECT archived FROM habits WHERE id=?", (habit_id,)
+            ).fetchone()
+            if row is None:
+                return jsonify(error="Habit not found."), 404
+            if not row["archived"]:
+                return jsonify(error="Archive the habit before permanently deleting it."), 409
+            has_checkins = con.execute(
+                "SELECT 1 FROM checks WHERE habit_id=? LIMIT 1", (habit_id,)
+            ).fetchone()
+            has_milestones = con.execute(
+                "SELECT 1 FROM habit_milestones WHERE habit_id=? LIMIT 1", (habit_id,)
+            ).fetchone()
+            if has_checkins or has_milestones:
+                return jsonify(
+                    error="This habit has check-in or milestone history. Keep it archived to preserve that data."
+                ), 409
+            con.execute("DELETE FROM habits WHERE id=?", (habit_id,))
+        return jsonify(ok=True, deleted=True)
 
     @blueprint.get("/api/habits/archived")
     def archived_habits():

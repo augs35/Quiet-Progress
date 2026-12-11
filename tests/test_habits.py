@@ -1,4 +1,5 @@
 import datetime
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -184,6 +185,104 @@ class HabitTests(unittest.TestCase):
                 round(item["completed"] * 100 / item["scheduled"])
                 if item["scheduled"] else 0,
             )
+
+    def test_yearly_report_returns_monthly_results_for_selected_year(self):
+        habit_id = self.create_habit()
+        today = datetime.date.today()
+        self.client.post(
+            "/api/check",
+            json={
+                "habit_id": habit_id,
+                "day": today.day,
+                "month": today.strftime("%Y-%m"),
+                "done": True,
+            },
+        )
+        report = self.client.get(
+            f"/api/habits/dashboard?month={today.strftime('%Y-%m')}"
+        ).json["habit_analytics"]["yearly_trend"]
+        self.assertEqual(len(report), 12)
+        current_month = report[today.month - 1]
+        self.assertEqual(current_month["month"], today.strftime("%Y-%m"))
+        self.assertEqual(current_month["completed"], 1)
+        self.assertGreater(current_month["scheduled"], 0)
+
+    def test_related_tracker_is_validated_and_returned_as_a_reference(self):
+        with app.db() as con:
+            cursor = con.execute("INSERT INTO tasks(title) VALUES('Plan')")
+            task_id = cursor.lastrowid
+        habit_id = self.create_habit(related_tracker="task", related_id=task_id)
+        habit = next(
+            item for item in self.client.get(
+                f"/api/habits/dashboard?month={datetime.date.today():%Y-%m}"
+            ).json["habits"] if item["id"] == habit_id
+        )
+        self.assertEqual((habit["related_tracker"], habit["related_id"]), ("task", task_id))
+        invalid = self.client.post(
+            "/api/habits",
+            json={"name": "Invalid relation", "related_tracker": "task", "related_id": 99999},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_permanent_delete_requires_archive_and_preserves_checkins(self):
+        habit_id = self.create_habit()
+        today = datetime.date.today()
+        self.client.post(
+            "/api/check",
+            json={
+                "habit_id": habit_id,
+                "day": today.day,
+                "month": today.strftime("%Y-%m"),
+                "done": True,
+            },
+        )
+        active_delete = self.client.delete(f"/api/habits/{habit_id}/permanent")
+        self.assertEqual(active_delete.status_code, 409)
+        self.client.post(f"/api/habits/{habit_id}/archive", json={})
+        blocked_delete = self.client.delete(f"/api/habits/{habit_id}/permanent")
+        self.assertEqual(blocked_delete.status_code, 409)
+        with app.db() as con:
+            self.assertEqual(
+                con.execute(
+                    "SELECT COUNT(*) FROM checks WHERE habit_id=?", (habit_id,)
+                ).fetchone()[0],
+                1,
+            )
+
+        empty_id = self.create_habit(name="Empty habit")
+        self.client.post(f"/api/habits/{empty_id}/archive", json={})
+        deleted = self.client.delete(f"/api/habits/{empty_id}/permanent")
+        self.assertEqual(deleted.status_code, 200, deleted.json)
+        self.assertEqual(self.client.get(
+            f"/api/habits/{empty_id}/history"
+        ).status_code, 404)
+
+    def test_additive_migration_preserves_existing_habits_and_checks(self):
+        legacy_path = Path(self.temp_dir.name) / "legacy.db"
+        con = sqlite3.connect(legacy_path)
+        try:
+            con.execute(
+                "CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, sort_order INTEGER DEFAULT 0)"
+            )
+            con.execute(
+                """CREATE TABLE checks (
+                    habit_id INTEGER NOT NULL, day INTEGER NOT NULL, month TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(habit_id,day,month)
+                )"""
+            )
+            con.execute("INSERT INTO habits(id,name,sort_order) VALUES(42,'Legacy habit',3)")
+            con.execute("INSERT INTO checks(habit_id,day,month,done) VALUES(42,5,'2024-01',1)")
+            con.commit()
+        finally:
+            con.close()
+        app.initialize_database(legacy_path, seed=False)
+        with app.database_at(legacy_path) as con:
+            habit = con.execute("SELECT id,name,archived FROM habits WHERE id=42").fetchone()
+            check = con.execute(
+                "SELECT habit_id,day,month,done FROM checks WHERE habit_id=42"
+            ).fetchone()
+        self.assertEqual(tuple(habit), (42, "Legacy habit", 0))
+        self.assertEqual(tuple(check), (42, 5, "2024-01", 1))
 
 
 if __name__ == "__main__":

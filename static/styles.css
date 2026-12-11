@@ -1408,6 +1408,19 @@ button.calendar-cell:hover, button.calendar-cell.selected { border-color: rgba(5
   .history-record small { grid-column: 2; text-align: left; }
 }
 
+.yearly-summary-card { grid-column: 1 / -1; }
+#yearlyHabitChart { display: block; width: 100%; height: 150px; }
+.habit-manager-controls { display: grid; grid-template-columns: minmax(180px,2fr) repeat(2,minmax(140px,1fr)); gap: 9px; padding: 0 14px 12px; }
+.habit-manager-controls label { display: grid; gap: 5px; color: #8491a8; font-size: 9px; }
+.habit-manager-controls input, .habit-manager-controls select { min-width: 0; }
+.habit-relationship { margin: 0 18px 12px; }
+.habit-relationship small { grid-column: 1 / -1; color: #7d8aa1; font-size: 8px; }
+@media (max-width: 680px) {
+  .habit-manager-controls { grid-template-columns: 1fr 1fr; }
+  .habit-manager-controls label:first-child { grid-column: 1 / -1; }
+  .yearly-summary-card { grid-column: auto; }
+}
+
 .welcome-actions { display: flex; flex-wrap: wrap; gap: 9px; }
 .task-stats { grid-template-columns: repeat(5,minmax(0,1fr)); }
 .task-progress-caption { margin: 7px 2px 16px; color: var(--muted); font-size: 10px; }
@@ -1541,6 +1554,11 @@ button.calendar-cell:hover, button.calendar-cell.selected { border-color: rgba(5
 .task-recurrence-instance strong { color: var(--teal); font-size: 8px; }
 .task-recurrence-instance small { overflow: hidden; color: #8190a8; text-overflow: ellipsis; white-space: nowrap; font-size: 8px; }
 .task-notification-permission { margin-top: 3px; }
+.task-list-compact { display: grid; grid-template-columns: repeat(auto-fill,minmax(320px,1fr)); gap: 8px; padding: 12px; }
+.task-list-compact .task-item { grid-template-columns: minmax(0,1fr) 100px auto; gap: 7px; min-height: 60px; padding: 9px; border: 1px solid rgba(132,152,195,.1); border-radius: 8px; background: rgba(9,13,24,.4); }
+.task-list-compact .task-item .task-meta { max-width: 100%; }
+.task-list-compact .task-item .task-actions { gap: 0; }
+.task-related-fields small { grid-column: 1 / -1; color: #8190a8; font-size: 8px; }
 
 @media (max-width: 1100px) {
   .task-filter-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }

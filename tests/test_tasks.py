@@ -59,6 +59,8 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(migrated.json["id"], 77)
         self.assertIsNone(migrated.json["created_at"])
         self.assertIsNone(migrated.json["updated_at"])
+        self.assertEqual(migrated.json["related_tracker"], "")
+        self.assertIsNone(migrated.json["related_id"])
         app.DB = previous
 
     def test_completion_reopen_cancel_and_overdue_statistics(self):
@@ -114,6 +116,44 @@ class TaskTests(unittest.TestCase):
         self.assertTrue(self.client.get("/api/tasks").json["archived_tasks"])
         self.assertEqual(self.client.post(f"/api/tasks/{task_id}/restore", json={}).status_code, 200)
         self.assertFalse(self.client.get(f"/api/tasks/{task_id}").json["archived"])
+
+    def test_tracker_reference_is_validated_preserved_and_copied_on_duplicate(self):
+        with app.db() as con:
+            cursor = con.execute(
+                "INSERT INTO savings_goals(name,target_cents) VALUES('Emergency fund',10000)"
+            )
+            goal_id = cursor.lastrowid
+        task_id = self.create_task(
+            related_tracker="savings_goal", related_id=goal_id
+        )
+        task = self.client.get(f"/api/tasks/{task_id}").json
+        self.assertEqual(
+            (task["related_tracker"], task["related_id"]),
+            ("savings_goal", goal_id),
+        )
+        self.assertIn(
+            {"id": goal_id, "name": "Emergency fund"},
+            self.client.get("/api/tasks/dashboard").json["task_related_records"]["savings_goal"],
+        )
+        combined_data = self.client.get("/api/data").json
+        self.assertIn("habit_related_records", combined_data)
+        self.assertIn("task_related_records", combined_data)
+        self.assertEqual(
+            self.client.patch(f"/api/tasks/{task_id}", json={"status": "In Progress"}).status_code,
+            200,
+        )
+        duplicate = self.client.post(f"/api/tasks/{task_id}/duplicate", json={})
+        duplicate_task = self.client.get(f"/api/tasks/{duplicate.json['id']}").json
+        self.assertEqual(duplicate_task["related_id"], goal_id)
+        invalid = self.client.post(
+            "/api/tasks",
+            json={
+                "title": "Bad reference",
+                "related_tracker": "habit",
+                "related_id": 99999,
+            },
+        )
+        self.assertEqual(invalid.status_code, 400)
 
     def test_recurring_completion_generates_a_single_next_instance(self):
         today = datetime.date.today().isoformat()

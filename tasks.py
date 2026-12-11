@@ -140,6 +140,8 @@ def init_tasks_db(db_factory):
             "reminder_enabled": "INTEGER NOT NULL DEFAULT 0",
             "recurrence_id": "INTEGER",
             "occurrence_date": "TEXT",
+            "related_tracker": "TEXT NOT NULL DEFAULT ''",
+            "related_id": "INTEGER",
         }
         for column, definition in additions.items():
             if column not in columns:
@@ -260,13 +262,42 @@ def _normalize_task(payload, existing=None):
         raise TaskError("Enter a reminder time in HH:MM format.")
     reminder_message = _text(payload.get("reminder_message", previous("reminder_message", "")),
                               "reminder message", 240)
+    related_tracker = payload.get(
+        "related_tracker", previous("related_tracker", "")
+    )
+    if related_tracker not in ("", "habit", "savings_goal"):
+        raise TaskError("Choose a valid related tracker.")
+    related_id = payload.get("related_id", previous("related_id", None))
+    if related_tracker == "":
+        if related_id not in (None, ""):
+            raise TaskError("Choose a related tracker before selecting its record.")
+        related_id = None
+    elif (
+        isinstance(related_id, bool)
+        or not str(related_id).isdigit()
+        or int(related_id) <= 0
+    ):
+        raise TaskError("Choose a valid related record.")
+    else:
+        related_id = int(related_id)
     return {
         "title": title, "category": category, "description": description,
         "priority": priority, "status": status, "start_date": start_date,
         "due_date": due_date, "notes": notes, "tags": json.dumps(tags),
         "reminder_enabled": int(bool(reminder_enabled)), "reminder_date": reminder_date,
         "reminder_time": reminder_time, "reminder_message": reminder_message,
+        "related_tracker": related_tracker, "related_id": related_id,
     }
+
+
+def _validate_related_record(con, fields):
+    if not fields["related_tracker"]:
+        return
+    table = "habits" if fields["related_tracker"] == "habit" else "savings_goals"
+    if not con.execute(
+        f"SELECT 1 FROM {table} WHERE id=?", (fields["related_id"],)
+    ).fetchone():
+        raise TaskError("The related record no longer exists.")
 
 
 def _rule_row(con, recurrence_id):
@@ -356,11 +387,12 @@ def _generate_next_instance(con, task):
         """INSERT OR IGNORE INTO tasks
         (title,category,due_date,status,notes,description,priority,start_date,tags,
         created_at,updated_at,reminder_date,reminder_time,reminder_message,reminder_enabled,
-        recurrence_id,occurrence_date)
+        recurrence_id,occurrence_date,related_tracker,related_id)
         SELECT title,category,?, 'Not Started','',description,priority,?,tags,?,?,?,
-        reminder_time,reminder_message,reminder_enabled,?,?
+        reminder_time,reminder_message,reminder_enabled,?,?,?,?
         FROM tasks WHERE id=?""",
-        (next_date, next_date, now, now, next_date, recurrence_id, next_date, task["id"]),
+        (next_date, next_date, now, now, next_date, recurrence_id, next_date,
+         task["related_tracker"], task["related_id"], task["id"]),
     )
     if cursor.rowcount == 0:
         return None
@@ -483,10 +515,23 @@ def task_dashboard(con):
             "SELECT DISTINCT category FROM tasks WHERE category IS NOT NULL AND trim(category)<>'' ORDER BY category COLLATE NOCASE"
         ) if row["category"] not in categories
     )
+    related_records = {
+        "habit": [
+            dict(row) for row in con.execute(
+                "SELECT id,name FROM habits ORDER BY name COLLATE NOCASE,id"
+            )
+        ],
+        "savings_goal": [
+            dict(row) for row in con.execute(
+                "SELECT id,name FROM savings_goals ORDER BY name COLLATE NOCASE,id"
+            )
+        ],
+    }
     return {
         "tasks": tasks,
         "archived_tasks": archived,
         "task_categories": categories,
+        "task_related_records": related_records,
         "task_analytics": {
             "total": len(tasks), "completed": completed_count,
             "in_progress": sum(1 for task in tasks if task["status"] == "In Progress"),
@@ -541,16 +586,18 @@ def create_tasks_blueprint(db_factory):
         now = _now()
         completed_at = now if fields["status"] == "Completed" else None
         with db_factory() as con:
+            _validate_related_record(con, fields)
             cursor = con.execute(
                 """INSERT INTO tasks
                 (title,category,due_date,status,notes,description,priority,start_date,tags,
                 created_at,updated_at,completed_at,reminder_enabled,reminder_date,
-                reminder_time,reminder_message)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                reminder_time,reminder_message,related_tracker,related_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (fields["title"], fields["category"], fields["due_date"], fields["status"],
                  fields["notes"], fields["description"], fields["priority"], fields["start_date"],
                  fields["tags"], now, now, completed_at, fields["reminder_enabled"],
-                 fields["reminder_date"], fields["reminder_time"], fields["reminder_message"]),
+                 fields["reminder_date"], fields["reminder_time"], fields["reminder_message"],
+                 fields["related_tracker"], fields["related_id"]),
             )
             task_id = cursor.lastrowid
             _log(con, task_id, "Task created")
@@ -583,6 +630,8 @@ def create_tasks_blueprint(db_factory):
         with db_factory() as con:
             existing = _require_task(con, task_id)
             fields = _normalize_task(payload, existing)
+            if "related_tracker" in payload or "related_id" in payload:
+                _validate_related_record(con, fields)
             now = _now()
             completed_at = existing["completed_at"]
             if fields["status"] != existing["status"]:
@@ -590,12 +639,13 @@ def create_tasks_blueprint(db_factory):
             con.execute(
                 """UPDATE tasks SET title=?,category=?,due_date=?,status=?,notes=?,description=?,
                 priority=?,start_date=?,tags=?,updated_at=?,completed_at=?,reminder_enabled=?,
-                reminder_date=?,reminder_time=?,reminder_message=? WHERE id=?""",
+                reminder_date=?,reminder_time=?,reminder_message=?,related_tracker=?,
+                related_id=? WHERE id=?""",
                 (fields["title"], fields["category"], fields["due_date"], fields["status"],
                  fields["notes"], fields["description"], fields["priority"], fields["start_date"],
                  fields["tags"], now, completed_at, fields["reminder_enabled"],
                  fields["reminder_date"], fields["reminder_time"], fields["reminder_message"],
-                 task_id),
+                 fields["related_tracker"], fields["related_id"], task_id),
             )
             if existing["recurrence_id"] and (
                 fields["due_date"] != existing["due_date"] or
@@ -621,7 +671,9 @@ def create_tasks_blueprint(db_factory):
             for key, label in (("title", "Task edited"), ("description", "Description changed"),
                                ("category", "Category changed"), ("priority", "Priority changed"),
                                ("due_date", "Due date changed"), ("notes", "Notes changed"),
-                               ("tags", "Tags changed")):
+                               ("tags", "Tags changed"),
+                               ("related_tracker", "Related tracker changed"),
+                               ("related_id", "Related record changed")):
                 old_value = existing[key]
                 new_value = fields[key]
                 if key == "tags":
@@ -662,11 +714,11 @@ def create_tasks_blueprint(db_factory):
             cursor = con.execute(
                 """INSERT INTO tasks
                 (title,category,due_date,status,notes,description,priority,start_date,tags,
-                created_at,updated_at)
-                VALUES(?,?,?,'Not Started',?,?,?,?,?,?,?)""",
+                created_at,updated_at,related_tracker,related_id)
+                VALUES(?,?,?,'Not Started',?,?,?,?,?,?,?,?,?)""",
                 (source["title"], source["category"], source["due_date"], source["notes"],
                  source["description"], source["priority"], source["start_date"], source["tags"],
-                 now, now),
+                 now, now, source["related_tracker"], source["related_id"]),
             )
             new_id = cursor.lastrowid
             _log(con, new_id, "Task duplicated", f"Copied from task #{task_id}.")

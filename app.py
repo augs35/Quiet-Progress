@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 from finance import (
+    CURRENCY_CODE,
     FinanceError,
     create_finance_blueprint,
     delete_transaction,
@@ -122,6 +123,7 @@ def csrf_token():
 
 app.jinja_env.globals["csrf_token"] = csrf_token
 app.jinja_env.globals["auth_enabled"] = bool(APP_PASSWORD)
+app.jinja_env.globals["currency_code"] = CURRENCY_CODE
 
 @app.before_request
 def require_owner_login():
@@ -300,7 +302,8 @@ def data():
             task_payload = task_dashboard(con)
             transactions = [transaction_json(r) for r in con.execute(
                 """SELECT id,kind,title,category,amount_cents,transaction_date,
-                payment_method,wallet_id,notes,recurring_id,created_at
+                payment_method,wallet_id,notes,recurring_id,created_at,
+                related_tracker,related_reference
                 FROM budget_transactions WHERE substr(transaction_date,1,7)=?
                 ORDER BY transaction_date DESC,id DESC""", (month,)
             )]

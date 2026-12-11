@@ -3,12 +3,16 @@ import csv
 import hashlib
 import io
 import math
+import os
 import sqlite3
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import Blueprint, jsonify, make_response, request
 
 
+CURRENCY_CODE = os.environ.get("CURRENCY_CODE", "PHP").strip().upper()
+if len(CURRENCY_CODE) != 3 or not CURRENCY_CODE.isascii() or not CURRENCY_CODE.isalpha():
+    raise RuntimeError("CURRENCY_CODE must be a three-letter ISO currency code.")
 CENT = Decimal("0.01")
 THRESHOLDS = (75, 90, 100)
 PAYMENT_METHODS = (
@@ -97,7 +101,9 @@ def _create_transaction_table(con):
             wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
             notes TEXT NOT NULL DEFAULT '',
             recurring_id INTEGER REFERENCES recurring_transactions(id) ON DELETE SET NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            related_tracker TEXT NOT NULL DEFAULT '',
+            related_reference TEXT NOT NULL DEFAULT ''
         )"""
     )
 
@@ -163,6 +169,17 @@ def init_finance_db(db_factory):
             )"""
         )
         _migrate_transactions(con)
+        transaction_columns = {
+            row["name"] for row in con.execute("PRAGMA table_info(budget_transactions)")
+        }
+        for column, definition in {
+            "related_tracker": "TEXT NOT NULL DEFAULT ''",
+            "related_reference": "TEXT NOT NULL DEFAULT ''",
+        }.items():
+            if column not in transaction_columns:
+                con.execute(
+                    f"ALTER TABLE budget_transactions ADD COLUMN {column} {definition}"
+                )
         con.execute(
             """CREATE TABLE IF NOT EXISTS monthly_budgets (
                 month TEXT PRIMARY KEY,
@@ -246,6 +263,26 @@ def transaction_json(row):
     return item
 
 
+def _transaction_reference(payload, existing=None):
+    tracker = payload.get(
+        "related_tracker", existing["related_tracker"] if existing is not None else ""
+    )
+    if tracker not in ("", "savings", "debt", "subscription"):
+        raise FinanceError("Choose a valid related tracker.")
+    reference = _text(
+        payload,
+        "related_reference",
+        "related record",
+        existing["related_reference"] if existing is not None else "",
+        maximum=120,
+    )
+    if tracker and not reference:
+        raise FinanceError("Enter the related record reference.")
+    if not tracker and reference:
+        raise FinanceError("Choose a related tracker for this reference.")
+    return tracker, reference
+
+
 def insert_transaction(db_factory, payload):
     if not isinstance(payload, dict):
         raise FinanceError("Invalid transaction data.")
@@ -260,6 +297,7 @@ def insert_transaction(db_factory, payload):
     amount_cents = amount_to_cents(payload.get("amount"))
     transaction_date = _iso_date(payload.get("transaction_date"), "transaction date")
     notes = _text(payload, "notes", "notes", "", maximum=1000)
+    related_tracker, related_reference = _transaction_reference(payload)
     wallet_id = payload.get("wallet_id")
     if wallet_id in ("", None):
         wallet_id = None
@@ -275,9 +313,11 @@ def insert_transaction(db_factory, payload):
             raise FinanceError("The selected wallet no longer exists.")
         cursor = con.execute(
             """INSERT INTO budget_transactions
-            (kind,title,category,amount_cents,transaction_date,payment_method,wallet_id,notes)
-            VALUES(?,?,?,?,?,?,?,?)""",
-            (kind,title,category,amount_cents,transaction_date,payment_method,wallet_id,notes)
+            (kind,title,category,amount_cents,transaction_date,payment_method,wallet_id,notes,
+             related_tracker,related_reference)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (kind,title,category,amount_cents,transaction_date,payment_method,wallet_id,notes,
+             related_tracker,related_reference)
         )
         transaction_id = cursor.lastrowid
         _transaction_notification(con, "recorded", transaction_id, title)
@@ -506,6 +546,7 @@ def create_finance_blueprint(db_factory):
             amount_cents = old["amount_cents"] if "amount" not in payload else amount_to_cents(payload["amount"])
             transaction_date = _iso_date(payload.get("transaction_date", old["transaction_date"]), "transaction date")
             notes = _text(payload, "notes", "notes", old["notes"], maximum=1000)
+            related_tracker, related_reference = _transaction_reference(payload, old)
             wallet_id = payload.get("wallet_id", old["wallet_id"])
             if wallet_id in ("", None):
                 wallet_id = None
@@ -519,8 +560,10 @@ def create_finance_blueprint(db_factory):
                 raise FinanceError("The selected wallet no longer exists.")
             con.execute(
                 """UPDATE budget_transactions SET kind=?,title=?,category=?,amount_cents=?,
-                transaction_date=?,payment_method=?,wallet_id=?,notes=? WHERE id=?""",
-                (kind,title,category,amount_cents,transaction_date,payment_method,wallet_id,notes,transaction_id)
+                transaction_date=?,payment_method=?,wallet_id=?,notes=?,related_tracker=?,
+                related_reference=? WHERE id=?""",
+                (kind,title,category,amount_cents,transaction_date,payment_method,wallet_id,
+                 notes,related_tracker,related_reference,transaction_id)
             )
             _transaction_notification(con, "updated", transaction_id, title)
             _refresh_budget_notifications(con, old["transaction_date"][:7])
@@ -871,7 +914,7 @@ def create_finance_blueprint(db_factory):
             _insert_notification(
                 con, "savings",
                 "Savings contribution recorded" if kind == "contribution" else "Savings withdrawal recorded",
-                f"{cents_to_decimal(amount)} PHP was recorded for {goal['name']}.",
+                f"{cents_to_decimal(amount)} {CURRENCY_CODE} was recorded for {goal['name']}.",
                 None, "savings_goal", goal_id
             )
         return jsonify(ok=True, id=cursor.lastrowid, saved_cents=updated_balance), 201
@@ -1122,10 +1165,10 @@ def create_finance_blueprint(db_factory):
         writer = csv.writer(output)
         with db_factory() as con:
             if export_type == "transactions":
-                writer.writerow(("Date","Type","Description","Category","Amount (PHP)","Payment method","Wallet","Notes"))
+                writer.writerow(("Date","Type","Description","Category",f"Amount ({CURRENCY_CODE})","Payment method","Wallet","Notes","Related tracker","Related reference"))
                 rows = con.execute(
                     """SELECT t.transaction_date,t.kind,t.title,t.category,t.amount_cents,
-                    t.payment_method,w.name AS wallet,t.notes
+                    t.payment_method,w.name AS wallet,t.notes,t.related_tracker,t.related_reference
                     FROM budget_transactions t LEFT JOIN wallets w ON w.id=t.wallet_id
                     WHERE t.transaction_date BETWEEN ? AND ? ORDER BY t.transaction_date,t.id""",
                     (start,end)
@@ -1133,18 +1176,19 @@ def create_finance_blueprint(db_factory):
                 for row in rows:
                     writer.writerow(tuple(_csv_safe(value) for value in (
                         row["transaction_date"],row["kind"],row["title"],row["category"],
-                        cents_to_decimal(row["amount_cents"]),row["payment_method"],row["wallet"] or "",row["notes"]
+                        cents_to_decimal(row["amount_cents"]),row["payment_method"],row["wallet"] or "",
+                        row["notes"],row["related_tracker"],row["related_reference"]
                     )))
             elif export_type == "summary":
                 totals = _period_totals(con,start,end)
                 writer.writerow(("Start date",start))
                 writer.writerow(("End date",end))
-                writer.writerow(("Income (PHP)",cents_to_decimal(totals["income_cents"])))
-                writer.writerow(("Expenses (PHP)",cents_to_decimal(totals["expense_cents"])))
-                writer.writerow(("Net balance (PHP)",cents_to_decimal(totals["income_cents"]-totals["expense_cents"])))
+                writer.writerow((f"Income ({CURRENCY_CODE})",cents_to_decimal(totals["income_cents"])))
+                writer.writerow((f"Expenses ({CURRENCY_CODE})",cents_to_decimal(totals["expense_cents"])))
+                writer.writerow((f"Net balance ({CURRENCY_CODE})",cents_to_decimal(totals["income_cents"]-totals["expense_cents"])))
                 writer.writerow(("Transactions",totals["transaction_count"]))
                 writer.writerow(())
-                writer.writerow(("Expense category","Amount (PHP)"))
+                writer.writerow(("Expense category",f"Amount ({CURRENCY_CODE})"))
                 for row in _category_totals(con,start,end):
                     writer.writerow((_csv_safe(row["category"]),cents_to_decimal(row["amount_cents"])))
             else:
